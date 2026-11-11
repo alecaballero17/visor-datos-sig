@@ -62,16 +62,38 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<ArquisDbContext>();
-    db.Database.Migrate();
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    for (int retry = 1; retry <= 15; retry++)
+    {
+        try
+        {
+            if (db.Database.CanConnect())
+            {
+                logger.LogInformation("Conexión con SQL Server establecida.");
+                break;
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Esperando conexión a SQL Server ({Retry}/15): {Message}", retry, ex.Message);
+            Thread.Sleep(3000);
+        }
+    }
 
-    // Rebuild spatial indices dynamically if there is data
-    // Arquis.Backend.Data.SpatialIndexOptimizer.OptimizeIndicesAsync(db).GetAwaiter().GetResult();
+    try
+    {
+        db.Database.Migrate();
+    }
+    catch (Exception ex)
+    {
+        logger.LogWarning("Nota durante migración: {Message}", ex.Message);
+    }
 
     // Seed data
     Arquis.Backend.Data.DbSeeder.SeedAsync(db).GetAwaiter().GetResult();
 }
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("EnableSwagger", true))
 {
     app.UseSwagger();
     app.UseSwaggerUI();

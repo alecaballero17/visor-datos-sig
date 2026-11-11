@@ -7,7 +7,12 @@ import 'modules/auth/views/screens/flujo_principal/auth_pantalla_inicio.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await dotenv.load(fileName: ".env.example");
+  for (final file in [".env.production", ".env", ".env.example"]) {
+    try {
+      await dotenv.load(fileName: file);
+      break;
+    } catch (_) {}
+  }
   TrackingGpsService();
   SesionUsuario.actual.addListener(() {
     if (SesionUsuario.actual.value == null) {

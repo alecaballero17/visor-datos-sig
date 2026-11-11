@@ -17,6 +17,8 @@
 *.mdf
 *.ldf
 *.bak
+!02_BaseDatos/VisorDatosSIG_Produccion.bak
+!Movil/.env.production
 *.zip
 __pycache__/
 *.pyc

@@ -13,7 +13,8 @@ namespace Arquis.Backend.Data
             await RoleSeeder.SeedAsync(context);
             await UserSeeder.SeedAsync(context);
             await MenuSeeder.SeedAsync(context);
-            await EnsureVinculacionCatastralAsync(context);
+            // EnsureVinculacionCatastralAsync omitido en arranque rápido para evitar timeout espacial
+            // await EnsureVinculacionCatastralAsync(context);
         }
 
         private static async Task EnsureVinculacionCatastralAsync(ArquisDbContext context)

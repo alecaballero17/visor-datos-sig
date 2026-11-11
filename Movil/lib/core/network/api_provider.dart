@@ -16,11 +16,16 @@ class ApiProvider {
   }
 
   ApiProvider._internal() {
+    const prodOverride = String.fromEnvironment('API_URL');
     const localOverride = String.fromEnvironment('API_URL_LOCAL');
     const androidOverride = String.fromEnvironment('API_URL_ANDROID');
-    String baseUrl = localOverride.isNotEmpty ? localOverride :
-      (dotenv.env['API_URL_LOCAL'] ?? 'http://localhost:5080/api');
-    if (!kIsWeb && Platform.isAndroid) {
+
+    String baseUrl = prodOverride.isNotEmpty ? prodOverride :
+      (dotenv.env['API_URL'] ??
+       (localOverride.isNotEmpty ? localOverride :
+       (dotenv.env['API_URL_LOCAL'] ?? 'http://localhost:5080/api')));
+
+    if (!kIsWeb && Platform.isAndroid && prodOverride.isEmpty && (dotenv.env['API_URL'] == null || dotenv.env['API_URL']!.isEmpty)) {
       baseUrl = androidOverride.isNotEmpty ? androidOverride :
         (dotenv.env['API_URL_ANDROID'] ?? 'http://10.0.2.2:5080/api');
     }

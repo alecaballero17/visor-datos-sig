@@ -1,0 +1,49 @@
+name: Build Mobile Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: 'URL base de la API en producción (ej. http://1.2.3.4/api)'
+        required: false
+        default: ''
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.3'
+          channel: 'stable'
+
+      - name: Get Dependencies
+        working-directory: Movil
+        run: flutter pub get
+
+      - name: Configure Production API URL
+        working-directory: Movil
+        run: |
+          if [ -n "${{ github.event.inputs.api_url }}" ]; then
+            echo "API_URL=${{ github.event.inputs.api_url }}" > .env.production
+          fi
+
+      - name: Build APK Release
+        working-directory: Movil
+        run: flutter build apk --release --dart-define=API_URL="${{ github.event.inputs.api_url }}"
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: arquis-movil-release
+          path: Movil/build/app/outputs/flutter-apk/app-release.apk

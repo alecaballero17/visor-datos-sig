@@ -1,5 +1,10 @@
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+$sqllocaldb = (Get-Command sqllocaldb -ErrorAction SilentlyContinue).Source
+if (-not $sqllocaldb) { $sqllocaldb = 'C:\Program Files\Microsoft SQL Server\160\Tools\Binn\SqlLocalDB.exe' }
+if ($sqllocaldb -and (Test-Path $sqllocaldb)) {
+    try { & $sqllocaldb start MSSQLLocalDB | Out-Null } catch { }
+}
 $dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue).Source
 if (-not $dotnet) { $dotnet = 'C:\Program Files\dotnet\dotnet.exe' }
 if (-not (Test-Path $dotnet)) { throw 'Instale el SDK de .NET 10.' }
@@ -7,7 +12,7 @@ New-Item -ItemType Directory -Force .setup | Out-Null
 foreach ($project in @('Backend', 'Frontend')) {
     $port = if ($project -eq 'Backend') { 5080 } else { 5180 }
     $response = $null
-    try { $response = Invoke-WebRequest "http://localhost:$port/$(if ($project -eq 'Backend') { 'health' })" -UseBasicParsing -TimeoutSec 3 } catch { }
+    try { $response = Invoke-WebRequest "http://127.0.0.1:$port/$(if ($project -eq 'Backend') { 'health' })" -UseBasicParsing -TimeoutSec 3 } catch { }
     if ($response) {
         $expected = if ($project -eq 'Backend') { 'Arquis.Backend' } else { 'Arquis' }
         if ($response.Content -notmatch [regex]::Escape($expected)) { throw "El puerto $port pertenece a otra aplicacion." }
@@ -28,7 +33,7 @@ foreach ($project in @('Backend', 'Frontend')) {
         $process.Refresh()
         if ($process.HasExited) { throw "Arquis.$project termino inesperadamente. Revise .setup/$project.error.log y .setup/$project.log." }
         try {
-            $response = Invoke-WebRequest "http://localhost:$port/$(if ($project -eq 'Backend') { 'health' })" -UseBasicParsing -TimeoutSec 2
+            $response = Invoke-WebRequest "http://127.0.0.1:$port/$(if ($project -eq 'Backend') { 'health' })" -UseBasicParsing -TimeoutSec 2
             if ($response.StatusCode -eq 200) { $ready = $true; break }
         } catch { }
         Start-Sleep -Seconds 1
