@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       api_url:
-        description: 'URL base de la API en producción (ej. http://1.2.3.4/api)'
+        description: 'URL base de la API en producción'
         required: false
-        default: ''
+        default: 'https://apiarquis.gerlextech.com/api'
 
 jobs:
   build-apk:

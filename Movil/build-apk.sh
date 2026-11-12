@@ -1,20 +1,13 @@
 #!/bin/bash
 set -e
 
-PROD_API_URL="${1:-}"
+PROD_API_URL="${1:-https://apiarquis.gerlextech.com/api}"
 
-if [ -z "$PROD_API_URL" ]; then
-    echo "Uso: ./build-apk.sh <URL_API_PRODUCCION>"
-    echo "Ejemplo: ./build-apk.sh http://54.210.10.20/api"
-    echo "Compilando con valor por defecto de .env.production..."
-fi
+echo "=== Compilando APK Release de Arquis SIG ==="
+echo "URL Backend: $PROD_API_URL"
 
 flutter pub get
+flutter build apk --release --dart-define=API_URL="$PROD_API_URL"
 
-if [ -n "$PROD_API_URL" ]; then
-    flutter build apk --release --dart-define=API_URL="$PROD_API_URL"
-else
-    flutter build apk --release
-fi
-
-echo "APK generado en: build/app/outputs/flutter-apk/app-release.apk"
+echo "=== APK generado con éxito ==="
+echo "Ubicación: build/app/outputs/flutter-apk/app-release.apk"
