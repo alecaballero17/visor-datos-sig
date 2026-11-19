@@ -1,0 +1,13 @@
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: src/Arquis.Frontend/Dockerfile
+    container_name: arquis-web
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://0.0.0.0:5180
+      BackendBaseUrl: https://apiarquis.gerlextech.com
+    ports:
+      - "80:5180"

@@ -43,7 +43,8 @@ public sealed class GeoDataService(ArquisDbContext context, IConfiguration confi
         var features = new List<object>();
         var isTruncated = false;
 
-        switch (layer.ToLowerInvariant())
+        var normLayer = layer.ToLowerInvariant().Replace("-", "");
+        switch (normLayer)
         {
             case "manzanas":
                 var qM = context.Manzanas.Where(m => m.Geom != null).AsQueryable();
@@ -114,7 +115,7 @@ public sealed class GeoDataService(ArquisDbContext context, IConfiguration confi
 
     public async Task<object?> GetByIdAsync(string layer, int id, CancellationToken ct)
     {
-        return layer.ToLowerInvariant() switch
+        return layer.ToLowerInvariant().Replace("-", "") switch
         {
             "manzanas" => await context.Manzanas.Where(m => m.IdManzana == id && m.Geom != null)
                 .Select(m => new { type = "Feature", id, geometry = ToGeoJsonGeometry(m.Geom!), properties = new { m.IdManzana, m.IdOrigen, m.UV_MZA, m.UV, m.MZA }, bbox = GetBbox(m.Geom!) }).FirstOrDefaultAsync(ct),
