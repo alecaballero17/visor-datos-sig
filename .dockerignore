@@ -1,0 +1,16 @@
+.git
+.github
+.vs
+.vscode
+Movil
+01_Datos
+02_BaseDatos
+03_Scripts
+04_Documentacion
+tests
+*.apk
+*.bak
+*.log
+cookies.txt
+**/bin
+**/obj
