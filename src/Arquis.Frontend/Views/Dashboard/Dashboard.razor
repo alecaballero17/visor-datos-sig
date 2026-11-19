@@ -6,8 +6,6 @@
 @inject IConfiguration Config
 @inject IUserFriendlyErrorService ErrorService
 
-<RealtimeUpdates OnUpdate="ActualizarCapasOperativas" Events="@(new[] { "ReceivePuntoActualizado", "ReceiveEstadoServicioActualizado" })" />
-
 <PageTitle>Visor SIG - Dashboard</PageTitle>
 
 <div id="app" class="app-shell" data-api="@apiBase">
@@ -15,6 +13,7 @@
 
     <div class="app-body position-relative flex-grow-1 w-100 h-100">
         <main class="map-wrap position-relative flex-grow-1 w-100 h-100" role="main" aria-label="Visor territorial interactivo">
+            <RealtimeUpdates OnUpdate="ActualizarCapasOperativas" Events="@(new[] { "ReceivePuntoActualizado", "ReceiveEstadoServicioActualizado" })" />
             <!-- Sistema de Alertas y Notificaciones Amigables -->
             <UserFriendlyAlert />
 

@@ -3,9 +3,9 @@
 
 @if (IsOpen)
 {
-    <RealtimeUpdates OnUpdate="CargarMetricas" Events="@(new[] { "ReceivePuntoActualizado", "ReceiveRutaAsignada", "ReceiveRutaActualizada", "ReceiveEstadoServicioActualizado" })" />
     <div class="kpi-modal-backdrop anim-fade-in" role="dialog" aria-modal="true" @onclick="CloseModal">
         <div class="kpi-modal-card anim-scale-in shadow-2xl" @onclick:stopPropagation="true">
+            <RealtimeUpdates OnUpdate="CargarMetricas" Events="@(new[] { "ReceivePuntoActualizado", "ReceiveRutaAsignada", "ReceiveRutaActualizada", "ReceiveEstadoServicioActualizado" })" />
             <!-- Encabezado del Dashboard -->
             <div class="modal-card-header d-flex justify-content-between align-items-center p-3 border-bottom bg-white">
                 <div class="d-flex align-items-center gap-2">
