@@ -440,7 +440,24 @@ window.arquis = (() => {
     async function init(dotNet) {
         if (dotNet) dotNetRef = dotNet;
         const appEl = $('app');
+        const mapEl = $('map');
+        if (!mapEl) return;
         api = (appEl?.dataset?.api || '').replace(/\/$/, '');
+
+        // Si Blazor recreó el <div id="map"> tras navegar, desmontar la instancia vieja
+        if (map && map.getContainer() !== mapEl) {
+            try { map.remove(); } catch (_) {}
+            map = null;
+            layerState.clear();
+            operariosLayer = null;
+            routeHistoryLayer = null;
+            rutasTrabajoLayer = null;
+            operarioMarkers.clear();
+            selectedGraphic = selectedHaloGraphic = selectionLabel = null;
+            currentDijkstraLayer = null;
+            departureMarker = null;
+            routeStopMarkers = [];
+        }
 
         if (!map) {
             map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([-16.400, -60.960], 15);
@@ -606,12 +623,9 @@ window.arquis = (() => {
         ensureLayers();
         clearRouteHistory();
 
-        let latlngs = [];
-        try {
-            const feature = JSON.parse(ruta.geometriaRutaGeoJson || '{}');
-            if (feature.geometry?.type === 'LineString')
-                latlngs = feature.geometry.coordinates.map(c => [c[1], c[0]]);
-        } catch (error) { console.warn('Geometría de ruta no disponible', error); }
+        const validPuntos = puntos.filter(p => Number.isFinite(Number(p.latitud)) && Number.isFinite(Number(p.longitud)));
+        if (validPuntos.length === 0) return;
+        const latlngs = validPuntos.map(p => [Number(p.latitud), Number(p.longitud)]);
 
         // Polilínea de fondo brillante y línea principal
         const polylineGlow = L.polyline(latlngs, {
@@ -631,7 +645,7 @@ window.arquis = (() => {
         }).addTo(routeHistoryLayer);
 
         // Marcador Inicio
-        const pInicio = puntos[0];
+        const pInicio = validPuntos[0];
         const horaInicio = pInicio.timestamp ? new Date(pInicio.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Inicio';
         const startIcon = L.divIcon({
             className: 'history-flag-icon',
@@ -639,10 +653,10 @@ window.arquis = (() => {
             iconSize: [60, 24],
             iconAnchor: [30, 24]
         });
-        L.marker([pInicio.latitud, pInicio.longitud], { icon: startIcon }).addTo(routeHistoryLayer);
+        L.marker([Number(pInicio.latitud), Number(pInicio.longitud)], { icon: startIcon }).addTo(routeHistoryLayer);
 
         // Marcador Fin
-        const pFin = puntos[puntos.length - 1];
+        const pFin = validPuntos[validPuntos.length - 1];
         const horaFin = pFin.timestamp ? new Date(pFin.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Fin';
         const endIcon = L.divIcon({
             className: 'history-flag-icon',
@@ -650,13 +664,16 @@ window.arquis = (() => {
             iconSize: [60, 24],
             iconAnchor: [30, 24]
         });
-        L.marker([pFin.latitud, pFin.longitud], { icon: endIcon }).addTo(routeHistoryLayer);
+        L.marker([Number(pFin.latitud), Number(pFin.longitud)], { icon: endIcon }).addTo(routeHistoryLayer);
 
         // Ajustar vista a toda la ruta
-        map.fitBounds(polyline.getBounds(), { padding: [50, 50] });
+        const bounds = polyline.getBounds();
+        if (bounds && bounds.isValid()) {
+            map.fitBounds(bounds, { padding: [50, 50], maxZoom: 18 });
+        }
 
         // Animación de recorrido en el tiempo
-        if (animate && puntos.length > 1) {
+        if (animate && validPuntos.length > 1) {
             const travelerIcon = L.divIcon({
                 className: 'traveler-icon',
                 html: '<div class="history-traveler-marker"><i class="bi bi-truck"></i></div>',
@@ -664,18 +681,18 @@ window.arquis = (() => {
                 iconAnchor: [17, 17]
             });
 
-            const travelerMarker = L.marker([pInicio.latitud, pInicio.longitud], { icon: travelerIcon }).addTo(routeHistoryLayer);
+            const travelerMarker = L.marker([Number(pInicio.latitud), Number(pInicio.longitud)], { icon: travelerIcon }).addTo(routeHistoryLayer);
 
             let idx = 0;
             if (historyPlaybackTimer) clearInterval(historyPlaybackTimer);
 
             historyPlaybackTimer = setInterval(() => {
                 idx++;
-                if (idx >= puntos.length) {
+                if (idx >= validPuntos.length) {
                     idx = 0; // Loop or stop
                 }
-                const pt = puntos[idx];
-                travelerMarker.setLatLng([pt.latitud, pt.longitud]);
+                const pt = validPuntos[idx];
+                travelerMarker.setLatLng([Number(pt.latitud), Number(pt.longitud)]);
             }, 500);
         }
     }
