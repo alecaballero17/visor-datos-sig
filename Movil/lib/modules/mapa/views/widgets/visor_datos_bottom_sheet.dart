@@ -33,7 +33,33 @@ class VisorDatosBottomSheet extends StatefulWidget {
 class _VisorDatosBottomSheetState extends State<VisorDatosBottomSheet> {
   final ApiProvider _api = ApiProvider();
   bool _cargandoFicha = false;
+  bool _cambiandoEstado = false;
   FichaAgua? _fichaAgua;
+
+  Future<void> _cambiarEstadoDirecto(int idCodigo, int nuevoEstado) async {
+    if (_cambiandoEstado) return;
+    setState(() => _cambiandoEstado = true);
+    try {
+      await _api.put(
+        '/rutas-trabajo/codigos/$idCodigo/estado',
+        data: {'estado': nuevoEstado},
+      );
+      await _cargarFichaCompleta();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Estado del suministro actualizado en la base de datos.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo cambiar el estado: ${e.toString().replaceAll("Exception: ", "")}')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _cambiandoEstado = false);
+    }
+  }
 
   @override
   void initState() {
@@ -112,9 +138,15 @@ class _VisorDatosBottomSheetState extends State<VisorDatosBottomSheet> {
 
     final tieneAguaProp = _leerProp(props, ['TieneAgua']);
     final estadoProp = _leerProp(props, ['Estado']);
-    final bool tieneAgua = _fichaAgua?.tieneAgua ?? (tieneAguaProp == true || estadoProp == 1 || estadoProp == 2);
+    final idCodigoActual = registro?.idCodigo ?? (_leerProp(props, ['IdCodigo', 'idCodigo']) as num?)?.toInt();
+    final estadoActualNum = registro?.estadoServicio ?? (estadoProp is num ? estadoProp.toInt() : int.tryParse(estadoProp?.toString() ?? ''));
+    final bool tieneAgua = estadoActualNum != null
+        ? (estadoActualNum == 1 || estadoActualNum == 2)
+        : (_fichaAgua?.tieneAgua ?? (tieneAguaProp == true));
     final String estadoTexto;
-    if (registro != null && registro.estadoVerificado && registro.estadoServicio != null) {
+    if (estadoActualNum != null && RegistroAgua.nombresEstado.containsKey(estadoActualNum)) {
+      estadoTexto = RegistroAgua.nombresEstado[estadoActualNum]!;
+    } else if (registro != null && registro.estadoVerificado && registro.estadoServicio != null) {
       estadoTexto = registro.estadoTexto;
     } else {
       estadoTexto = tieneAgua ? 'Con agua potable' : 'Sin conexión de agua';
@@ -335,7 +367,63 @@ class _VisorDatosBottomSheetState extends State<VisorDatosBottomSheet> {
                     const SizedBox(height: 12),
 
                     _buildInfoRow('Estado del Agua', estadoTexto, isHighlighted: true, highlightColor: tieneAgua ? const Color(0xFF137333) : const Color(0xFFC5221F)),
-                    _buildInfoRow('Criterio Técnico', tieneAgua ? 'Conexión activa a la red' : 'Sin servicio registrado'),
+                    _buildInfoRow('Criterio Técnico', tieneAgua ? 'Conexión activa a la red' : 'Servicio cortado o en reconexión'),
+
+                    if (idCodigoActual != null && idCodigoActual > 0) ...[
+                      const SizedBox(height: 16),
+                      const Text(
+                        'ACCIONES OPERATIVAS (CAMBIAR ESTADO EN BD)',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.8,
+                          color: Color(0xFF5F6368),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFD93025),
+                              foregroundColor: Colors.white,
+                            ),
+                            onPressed: _cambiandoEstado
+                                ? null
+                                : () => _cambiarEstadoDirecto(idCodigoActual, 3),
+                            icon: const Icon(Icons.content_cut, size: 16),
+                            label: const Text('Cortar Servicio'),
+                          ),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF137333),
+                              foregroundColor: Colors.white,
+                            ),
+                            onPressed: _cambiandoEstado
+                                ? null
+                                : () => _cambiarEstadoDirecto(idCodigoActual, 1),
+                            icon: const Icon(Icons.water_drop, size: 16),
+                            label: const Text('Reconectar (Normal)'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _cambiandoEstado
+                                ? null
+                                : () => _cambiarEstadoDirecto(idCodigoActual, 2),
+                            icon: const Icon(Icons.warning_amber, size: 16),
+                            label: const Text('Marcar Para Corte'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _cambiandoEstado
+                                ? null
+                                : () => _cambiarEstadoDirecto(idCodigoActual, 0),
+                            icon: const Icon(Icons.autorenew, size: 16),
+                            label: const Text('Para Reconexión'),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),

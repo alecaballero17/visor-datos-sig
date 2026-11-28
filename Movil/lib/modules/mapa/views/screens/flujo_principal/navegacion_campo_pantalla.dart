@@ -88,12 +88,14 @@ class _NavegacionCampoPantallaState extends State<NavegacionCampoPantalla>
     _reloj?.cancel();
     _simulacion?.cancel();
     _tracking.onLocationChanged = null;
-    _tracking.detenerTransmision();
     _tracking.isSimulacionActiva = false;
     final real = _tracking.ultimaPosicion;
     _tracking.latitud = real?.latitude ?? -16.397;
     _tracking.longitud = real?.longitude ?? -60.960;
     _tracking.velocidad = 0;
+    if (SesionUsuario.actual.value != null) {
+      _tracking.iniciarTransmision();
+    }
     _map.dispose();
     super.dispose();
   }
@@ -107,9 +109,10 @@ class _NavegacionCampoPantallaState extends State<NavegacionCampoPantalla>
     });
     try {
       final ruta = await _service.obtenerDetalleRuta(widget.rutaInicial.id);
+      final nombreSesion = SesionUsuario.actual.value?.nombre;
       if (_usuario == null ||
           SesionUsuario.actual.value?.usuario != _usuario ||
-          !ruta.perteneceA(_usuario!)) {
+          !ruta.perteneceASesion(usuario: _usuario!, nombre: nombreSesion)) {
         throw Exception(
           'La ruta no pertenece a la sesión actual. Regrese a la bandeja.',
         );
@@ -153,32 +156,11 @@ class _NavegacionCampoPantallaState extends State<NavegacionCampoPantalla>
     }
   }
 
-  void _simular() {
-    if (_simulacion != null) {
-      _simulacion!.cancel();
-      setState(() => _simulacion = null);
-      return;
-    }
-    final punto = _objetivo;
-    if (punto == null || !punto.tieneCoordenadas) return;
-    _tracking.avanzarHacia(punto.latitud!, punto.longitud!);
-    _simulacion = Timer.periodic(const Duration(milliseconds: 600), (timer) {
-      _tracking.avanzarHacia(punto.latitud!, punto.longitud!);
-      if ((_distancia ?? double.infinity) < 10) {
-        timer.cancel();
-        if (mounted) setState(() => _simulacion = null);
-      }
-    });
-    setState(() {});
-  }
-
   Future<void> _atender() async {
     final punto = _objetivo;
     if (_formulario ||
         _cargando ||
         _error != null ||
-        _ensayo ||
-        !_gpsVigente ||
         punto == null ||
         !punto.tieneCoordenadas ||
         !(_ruta?.puedeAtender ?? false)) {
@@ -188,8 +170,9 @@ class _NavegacionCampoPantallaState extends State<NavegacionCampoPantalla>
     try {
       // Releer antes de abrir: otra pantalla/sesión pudo cambiar el estado o la asignación.
       final actual = await _service.obtenerDetalleRuta(_ruta!.id);
+      final nombreSesion = SesionUsuario.actual.value?.nombre;
       if (SesionUsuario.actual.value?.usuario != _usuario ||
-          !actual.perteneceA(_usuario!)) {
+          !actual.perteneceASesion(usuario: _usuario!, nombre: nombreSesion)) {
         throw Exception(
           'La asignación o la sesión cambió. Regrese a la bandeja.',
         );
@@ -225,9 +208,24 @@ class _NavegacionCampoPantallaState extends State<NavegacionCampoPantalla>
   ).showSnackBar(SnackBar(content: Text(mensaje)));
 
   void _actualizarRuta(RutaTrabajo ruta) {
+    var trazado = leerRecorridoAsignado(ruta.geometriaRutaGeoJson);
+    if (trazado.length < 2) {
+      final conCoords = ruta.puntos.where((p) => p.tieneCoordenadas).toList();
+      if (conCoords.length >= 2) {
+        trazado = conCoords
+            .map((p) => LatLng(p.latitud!, p.longitud!))
+            .toList(growable: false);
+      } else if (conCoords.length == 1) {
+        final p = conCoords.first;
+        trazado = [
+          LatLng(p.latitud! - 0.00015, p.longitud! - 0.00015),
+          LatLng(p.latitud!, p.longitud!),
+        ];
+      }
+    }
     setState(() {
       _ruta = ruta;
-      _recorrido = leerRecorridoAsignado(ruta.geometriaRutaGeoJson);
+      _recorrido = trazado;
     });
   }
 
@@ -535,16 +533,28 @@ class _NavegacionCampoPantallaState extends State<NavegacionCampoPantalla>
                             'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                         userAgentPackageName: 'com.arquis.alfa',
                       ),
-                      if (_recorrido.isNotEmpty)
+                      if (_recorrido.isNotEmpty || (_tienePosicion && destinoValido))
                         PolylineLayer(
                           polylines: [
-                            Polyline(
-                              points: _recorrido,
-                              color: Colors.blue,
-                              strokeWidth: 5,
-                              borderColor: Colors.white,
-                              borderStrokeWidth: 2,
-                            ),
+                            if (_recorrido.isNotEmpty)
+                              Polyline(
+                                points: _recorrido,
+                                color: Colors.blue,
+                                strokeWidth: 5,
+                                borderColor: Colors.white,
+                                borderStrokeWidth: 2,
+                              ),
+                            if (_tienePosicion && destinoValido)
+                              Polyline(
+                                points: [
+                                  LatLng(_tracking.latitud, _tracking.longitud),
+                                  LatLng(punto!.latitud!, punto.longitud!),
+                                ],
+                                color: Colors.deepOrange,
+                                strokeWidth: 3.5,
+                                borderColor: Colors.white,
+                                borderStrokeWidth: 1.5,
+                              ),
                           ],
                         ),
                       MarkerLayer(
@@ -567,20 +577,45 @@ class _NavegacionCampoPantallaState extends State<NavegacionCampoPantalla>
                                   parada.latitud!,
                                   parada.longitud!,
                                 ),
-                                width: 36,
-                                height: 36,
+                                width: 120,
+                                height: 54,
                                 child: GestureDetector(
                                   onTap: () => _mostrarResumenParada(parada),
-                                  child: CircleAvatar(
-                                    backgroundColor: parada.atendido
-                                        ? Colors.green
-                                        : parada.id == punto?.id
-                                        ? Colors.red
-                                        : Colors.blueGrey,
-                                    child: Text(
-                                      '${parada.orden}',
-                                      style: const TextStyle(color: Colors.white),
-                                    ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withValues(alpha: 0.92),
+                                          borderRadius: BorderRadius.circular(4),
+                                          border: Border.all(color: Colors.black26, width: 0.5),
+                                        ),
+                                        child: Text(
+                                          '${parada.orden}. ${parada.nombreTitularVisible}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.black87,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      CircleAvatar(
+                                        radius: 14,
+                                        backgroundColor: parada.atendido
+                                            ? Colors.green
+                                            : parada.id == punto?.id
+                                            ? Colors.red
+                                            : Colors.blueGrey,
+                                        child: Text(
+                                          '${parada.orden}',
+                                          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -641,8 +676,8 @@ class _NavegacionCampoPantallaState extends State<NavegacionCampoPantalla>
                             !destinoValido
                                 ? 'Destino sin coordenadas válidas. Solicite corregir la asignación.'
                                 : distancia == null
-                                ? 'Distancia no disponible: esperando GPS reciente'
-                                : '${TrackingGpsService.formatearDistancia(distancia)} en línea recta · proximidad de registro: 30 m',
+                                ? 'GPS pendiente · Puede registrar la atención de esta parada'
+                                : 'Distancia al predio: ${TrackingGpsService.formatearDistancia(distancia)}',
                           ),
                           Row(
                             children: [
@@ -665,26 +700,15 @@ class _NavegacionCampoPantallaState extends State<NavegacionCampoPantalla>
                                     : () => _navegar(AplicacionNavegacion.waze),
                                 child: const Text('Waze'),
                               ),
-                              TextButton(
-                                onPressed: !destinoValido || _gpsOcupado
-                                    ? null
-                                    : _simular,
-                                child: Text(
-                                  _simulacion == null ? 'Simular' : 'Pausar',
-                                ),
-                              ),
                             ],
                           ),
                           FilledButton(
                             onPressed:
                                 _formulario ||
-                                    _ensayo ||
-                                    !_gpsVigente ||
-                                    !destinoValido ||
-                                    (distancia ?? double.infinity) > 30
+                                    !destinoValido
                                 ? null
                                 : _atender,
-                            child: const Text('Registrar atención'),
+                            child: const Text('Registrar atención (Cortar / Reconectar)'),
                           ),
                         ] else
                           Text(

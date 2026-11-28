@@ -68,8 +68,8 @@ class _MapaPantallaInicioState extends State<MapaPantallaInicio> {
       lat = ((bbox[1] as num) + (bbox[3] as num)) / 2;
     }
     final props = item['properties'] as Map<String, dynamic>? ?? {};
-    lat ??= (props['Latitud'] ?? props['AguaLatitud'] as num?)?.toDouble();
-    lng ??= (props['Longitud'] ?? props['AguaLongitud'] as num?)?.toDouble();
+    lat ??= ((props['Latitud'] ?? props['latitud'] ?? props['AguaLatitud'] ?? props['aguaLatitud']) as num?)?.toDouble();
+    lng ??= ((props['Longitud'] ?? props['longitud'] ?? props['AguaLongitud'] ?? props['aguaLongitud']) as num?)?.toDouble();
 
     if (lat != null && lng != null) {
       mapController.move(LatLng(lat, lng), 17.5);
@@ -96,8 +96,8 @@ class _MapaPantallaInicioState extends State<MapaPantallaInicio> {
               options: MapOptions(
                 initialCenter: MapaController.centroSigSanIgnacio,
                 initialZoom: 15.5,
-                onPositionChanged: (camera, hasGesture) {
-                  // Cargar si el usuario dejó de mover el mapa
+                onTap: (tapPosition, point) {
+                  controlador.manejarToqueMapa(point);
                 },
               ),
               children: [
@@ -113,9 +113,21 @@ class _MapaPantallaInicioState extends State<MapaPantallaInicio> {
                   PolygonLayer(
                     polygons: controlador.poligonosLotes,
                   ),
+                if (controlador.mostrarVias && controlador.lineasVias.isNotEmpty)
+                  PolylineLayer(
+                    polylines: controlador.lineasVias,
+                  ),
+                if (controlador.mostrarRutasEnMapa && controlador.lineasRutasAsignadas.isNotEmpty)
+                  PolylineLayer(
+                    polylines: controlador.lineasRutasAsignadas,
+                  ),
                 if (controlador.mostrarAgua)
                   MarkerLayer(
                     markers: controlador.marcadoresAgua,
+                  ),
+                if (controlador.mostrarRutasEnMapa && controlador.marcadoresRutasAsignadas.isNotEmpty)
+                  MarkerLayer(
+                    markers: controlador.marcadoresRutasAsignadas,
                   ),
               ],
             ),
@@ -330,15 +342,30 @@ class _MapaPantallaInicioState extends State<MapaPantallaInicio> {
                           },
                         ),
                         _LayerOption(
+                          title: "Vías",
+                          icon: Icons.timeline,
+                          isActive: controlador.mostrarVias,
+                          activeColor: const Color(0xFF7C3AED),
+                          onTap: () {
+                            actualizar(() {
+                              controlador.mostrarVias = !controlador.mostrarVias;
+                            });
+                            controlador.cargarCapasEnVista(mapController.camera, actualizar);
+                          },
+                        ),
+                        _LayerOption(
                           title: "Rutas",
                           icon: Icons.alt_route,
                           isActive: true,
                           activeColor: const Color(0xFF1A73E8),
-                          onTap: () {
-                            Navigator.push(
+                          onTap: () async {
+                            await Navigator.push(
                               context, 
                               MaterialPageRoute(builder: (context) => const BandejaRutasPantalla()),
                             );
+                            if (mounted) {
+                              controlador.cargarCapasEnVista(mapController.camera, actualizar);
+                            }
                           },
                         ),
                       ],

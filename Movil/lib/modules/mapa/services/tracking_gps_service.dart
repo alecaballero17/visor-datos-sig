@@ -18,12 +18,15 @@ class TrackingGpsService {
           nombre: sesion.nombre,
           cargo: sesion.roles.join(', '),
         );
+        iniciarTransmision();
       }
     });
   }
 
   Timer? _timerTransmision;
+  StreamSubscription<Position>? _streamPosicion;
   bool _capturando = false;
+  bool _permisoSolicitadoInicial = false;
   int _generacion = 0;
   bool _enPrimerPlano = true;
   bool isTransmitting = false;
@@ -74,6 +77,7 @@ class TrackingGpsService {
     rol = '';
     ultimaPosicion = null;
     ultimoError = null;
+    _permisoSolicitadoInicial = false;
     isSimulacionActiva = false;
     latitud = -16.397;
     longitud = -60.960;
@@ -154,6 +158,7 @@ class TrackingGpsService {
       return;
     }
     isTransmitting = true;
+    _iniciarStreamGpsContinuo();
     _timerTransmision = Timer.periodic(
       intervalo,
       (_) => _capturarYEnviarPosicion(),
@@ -161,10 +166,66 @@ class TrackingGpsService {
     _capturarYEnviarPosicion();
   }
 
+  Future<void> _iniciarStreamGpsContinuo() async {
+    try {
+      await _streamPosicion?.cancel();
+      _streamPosicion = null;
+      if (!await Geolocator.isLocationServiceEnabled()) return;
+      var permiso = await Geolocator.checkPermission();
+      if (permiso == LocationPermission.denied && !_permisoSolicitadoInicial) {
+        _permisoSolicitadoInicial = true;
+        permiso = await Geolocator.requestPermission();
+      }
+      if (permiso != LocationPermission.always &&
+          permiso != LocationPermission.whileInUse) {
+        return;
+      }
+      _streamPosicion = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 2,
+        ),
+      ).listen((pos) {
+        if (!isTransmitting || isSimulacionActiva || !_enPrimerPlano) return;
+        if (!posicionVigente(pos)) return;
+        ultimaPosicion = pos;
+        ultimoError = null;
+        latitud = pos.latitude;
+        longitud = pos.longitude;
+        velocidad = pos.speed.isFinite ? max(0, pos.speed * 3.6) : 0;
+        rumbo = pos.heading.isFinite && pos.heading >= 0 ? pos.heading % 360 : 0;
+        onLocationChanged?.call(latitud, longitud, velocidad, rumbo);
+        unawaited(_enviarPosicionAlServidor(pos));
+      }, onError: (_) {});
+    } catch (_) {}
+  }
+
+  Future<void> _enviarPosicionAlServidor(Position pos) async {
+    if (!isTransmitting || isSimulacionActiva || operarioId.isEmpty) return;
+    try {
+      await ApiProvider().post(
+        '/tracking/posicion',
+        data: {
+          'operarioId': operarioId,
+          'nombreOperario': nombreOperario,
+          'rol': rol,
+          'latitud': pos.latitude,
+          'longitud': pos.longitude,
+          'velocidad': velocidad,
+          'rumbo': rumbo,
+          'timestamp': pos.timestamp.toUtc().toIso8601String(),
+          'enLinea': true,
+        },
+      );
+    } catch (_) {}
+  }
+
   void detenerTransmision() {
     _generacion++;
     _timerTransmision?.cancel();
     _timerTransmision = null;
+    _streamPosicion?.cancel();
+    _streamPosicion = null;
     isTransmitting = false;
   }
 
@@ -183,24 +244,13 @@ class TrackingGpsService {
     final generacion = _generacion;
     try {
       if (operarioId.isEmpty) await cargarSesionUsuario();
-      final pos = await capturarPosicionFresca(solicitarPermiso: false);
+      final pedirPermiso = !_permisoSolicitadoInicial;
+      _permisoSolicitadoInicial = true;
+      final pos = await capturarPosicionFresca(solicitarPermiso: pedirPermiso);
       if (!isTransmitting || generacion != _generacion || isSimulacionActiva) {
         return;
       }
-      await ApiProvider().post(
-        '/tracking/posicion',
-        data: {
-          'operarioId': operarioId,
-          'nombreOperario': nombreOperario,
-          'rol': rol,
-          'latitud': pos.latitude,
-          'longitud': pos.longitude,
-          'velocidad': velocidad,
-          'rumbo': rumbo,
-          'timestamp': pos.timestamp.toUtc().toIso8601String(),
-          'enLinea': true,
-        },
-      );
+      await _enviarPosicionAlServidor(pos);
     } catch (e) {
       if (generacion != _generacion) return;
       ultimoError = e.toString().replaceFirst('Exception: ', '');
