@@ -171,127 +171,14 @@ namespace Arquis.Backend.Data
                         ALTER TABLE dbo.PuntosRutaTrabajo ADD MotivoObservacion NVARCHAR(250) NULL;
                     IF COL_LENGTH('dbo.PuntosRutaTrabajo', 'FotosEvidenciasJson') IS NULL
                         ALTER TABLE dbo.PuntosRutaTrabajo ADD FotosEvidenciasJson NVARCHAR(MAX) NULL;
+
+                    -- Limpiar puntos simulados fuera del área operativa (Santa Cruz demo -17.78, -63.18)
+                    DELETE FROM dbo.TrackingPosiciones WHERE Latitud < -17.70 AND Latitud > -17.85 AND Longitud < -63.10 AND Longitud > -63.25;
                 ");
             }
             catch (System.Exception ex)
             {
                 System.Console.WriteLine($"Nota de inicialización Tablas Tracking/Rutas: {ex.Message}");
-            }
-        }
-
-        private static async Task SeedDemoTrackingAndRutasAsync(ArquisDbContext context)
-        {
-            try
-            {
-                if (!await context.RutasTrabajo.AnyAsync())
-                {
-                    var demoRuta = new Models.Entities.RutaTrabajo
-                    {
-                        Codigo = "RC-2026-001",
-                        Titulo = "Operativo de Corte por Mora - UV 4 / MZA 12",
-                        Tipo = "Corte",
-                        Estado = "EnProgreso",
-                        Prioridad = "Alta",
-                        OperarioAsignado = "Pedro",
-                        OperarioId = "Pedro",
-                        CreadoPor = "Gerente de Operaciones",
-                        FechaCreacion = DateTime.UtcNow.AddHours(-2),
-                        FechaAsignacion = DateTime.UtcNow.AddHours(-1),
-                        Observaciones = "Corte de servicio a suministros con más de 3 meses de mora. Precintar llave de paso y registrar lectura.",
-                        Puntos = new List<Models.Entities.PuntoRutaTrabajo>
-                        {
-                            new()
-                            {
-                                Orden = 1,
-                                CodigoSuministro = "CF-40112",
-                                Lote = "Lote 3",
-                                Titular = "Carlos Mendoza",
-                                Direccion = "UV 4, Manzana 12, Lote 3",
-                                Latitud = -17.78120,
-                                Longitud = -63.18180,
-                                MontoDeuda = 345.50m,
-                                Estado = "Completado",
-                                FechaEjecucion = DateTime.UtcNow.AddMinutes(-35),
-                                Observaciones = "Precinto rojo colocado. Suministro cortado satisfactoriamente."
-                            },
-                            new()
-                            {
-                                Orden = 2,
-                                CodigoSuministro = "CF-40115",
-                                Lote = "Lote 7",
-                                Titular = "María Elena Suárez",
-                                Direccion = "UV 4, Manzana 12, Lote 7",
-                                Latitud = -17.78185,
-                                Longitud = -63.18235,
-                                MontoDeuda = 520.00m,
-                                Estado = "Pendiente",
-                                Observaciones = "Deuda vencida. Verificar si hay perro en el ingreso."
-                            },
-                            new()
-                            {
-                                Orden = 3,
-                                CodigoSuministro = "CF-40121",
-                                Lote = "Lote 14",
-                                Titular = "Roberto Gómez",
-                                Direccion = "UV 4, Manzana 12, Lote 14",
-                                Latitud = -17.78250,
-                                Longitud = -63.18150,
-                                MontoDeuda = 210.80m,
-                                Estado = "Pendiente",
-                                Observaciones = "Acometida con candado anterior."
-                            },
-                            new()
-                            {
-                                Orden = 4,
-                                CodigoSuministro = "CF-40128",
-                                Lote = "Lote 22",
-                                Titular = "Juana Vaca",
-                                Direccion = "UV 4, Manzana 12, Lote 22",
-                                Latitud = -17.78310,
-                                Longitud = -63.18280,
-                                MontoDeuda = 780.00m,
-                                Estado = "Pendiente",
-                                Observaciones = "Mora crítica de 5 facturas."
-                            }
-                        }
-                    };
-
-                    context.RutasTrabajo.Add(demoRuta);
-                    await context.SaveChangesAsync();
-                }
-
-                // Seed initial historical trail for Pedro so the web route player has points right away
-                if (!await context.TrackingPosiciones.AnyAsync(x => x.OperarioId == "Pedro"))
-                {
-                    var baseTime = DateTime.UtcNow.AddMinutes(-40);
-                    var points = new[]
-                    {
-                        new Models.Entities.TrackingPosicion { OperarioId = "Pedro", NombreOperario = "Pedro (Cortador)", Rol = "Cortador", Latitud = -17.78010, Longitud = -63.18020, Rumbo = 145, Velocidad = 18.5, Bateria = 94, Timestamp = baseTime, EnLinea = true },
-                        new Models.Entities.TrackingPosicion { OperarioId = "Pedro", NombreOperario = "Pedro (Cortador)", Rol = "Cortador", Latitud = -17.78055, Longitud = -63.18085, Rumbo = 140, Velocidad = 15.2, Bateria = 93, Timestamp = baseTime.AddMinutes(8), EnLinea = true },
-                        new Models.Entities.TrackingPosicion { OperarioId = "Pedro", NombreOperario = "Pedro (Cortador)", Rol = "Cortador", Latitud = -17.78120, Longitud = -63.18180, Rumbo = 135, Velocidad = 0.0, Bateria = 91, Timestamp = baseTime.AddMinutes(15), EnLinea = true },
-                        new Models.Entities.TrackingPosicion { OperarioId = "Pedro", NombreOperario = "Pedro (Cortador)", Rol = "Cortador", Latitud = -17.78150, Longitud = -63.18205, Rumbo = 190, Velocidad = 12.0, Bateria = 90, Timestamp = baseTime.AddMinutes(25), EnLinea = true },
-                        new Models.Entities.TrackingPosicion { OperarioId = "Pedro", NombreOperario = "Pedro (Cortador)", Rol = "Cortador", Latitud = -17.78180, Longitud = -63.18228, Rumbo = 210, Velocidad = 8.4, Bateria = 89, Timestamp = baseTime.AddMinutes(35), EnLinea = true }
-                    };
-                    context.TrackingPosiciones.AddRange(points);
-                    await context.SaveChangesAsync();
-                }
-
-                if (!await context.TrackingPosiciones.AnyAsync(x => x.OperarioId == "Juan"))
-                {
-                    var baseTime = DateTime.UtcNow.AddMinutes(-30);
-                    var points = new[]
-                    {
-                        new Models.Entities.TrackingPosicion { OperarioId = "Juan", NombreOperario = "Juan (Reconector)", Rol = "Reconector", Latitud = -17.78200, Longitud = -63.18350, Rumbo = 85, Velocidad = 16.0, Bateria = 92, Timestamp = baseTime, EnLinea = true },
-                        new Models.Entities.TrackingPosicion { OperarioId = "Juan", NombreOperario = "Juan (Reconector)", Rol = "Reconector", Latitud = -17.78245, Longitud = -63.18385, Rumbo = 110, Velocidad = 14.5, Bateria = 91, Timestamp = baseTime.AddMinutes(10), EnLinea = true },
-                        new Models.Entities.TrackingPosicion { OperarioId = "Juan", NombreOperario = "Juan (Reconector)", Rol = "Reconector", Latitud = -17.78280, Longitud = -63.18410, Rumbo = 120, Velocidad = 0.0, Bateria = 90, Timestamp = baseTime.AddMinutes(20), EnLinea = true }
-                    };
-                    context.TrackingPosiciones.AddRange(points);
-                    await context.SaveChangesAsync();
-                }
-            }
-            catch (System.Exception ex)
-            {
-                System.Console.WriteLine($"Nota de seeding demo tracking/rutas: {ex.Message}");
             }
         }
     }

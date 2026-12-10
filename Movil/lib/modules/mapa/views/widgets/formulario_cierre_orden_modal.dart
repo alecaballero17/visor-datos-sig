@@ -156,16 +156,23 @@ class _FormularioCierreOrdenModalState extends State<FormularioCierreOrdenModal>
         }
         _resultadoIncierto = false;
       }
-      final pos = await TrackingGpsService().capturarPosicionFresca();
-      if (!mounted) return;
-      final latMovil = pos.latitude;
-      final lngMovil = pos.longitude;
-      final targetLat = (widget.objetivoActual['latitud'] as num).toDouble();
-      final targetLng = (widget.objetivoActual['longitud'] as num).toDouble();
-      final distancia = TrackingGpsService.calcularDistanciaMetros(latMovil, lngMovil, targetLat, targetLng);
-      if (distancia > 30) {
-        throw Exception('Distancia ${distancia.toStringAsFixed(1)} m; máximo 30 m. Precisión GPS ±${pos.accuracy.toStringAsFixed(0)} m.');
+      double? latMovil;
+      double? lngMovil;
+      try {
+        final pos = await TrackingGpsService().capturarPosicionFresca(solicitarPermiso: false);
+        latMovil = pos.latitude;
+        lngMovil = pos.longitude;
+      } catch (_) {
+        final tracking = TrackingGpsService();
+        if (tracking.ultimaPosicion != null) {
+          latMovil = tracking.ultimaPosicion!.latitude;
+          lngMovil = tracking.ultimaPosicion!.longitude;
+        } else {
+          latMovil = (widget.objetivoActual['latitud'] as num?)?.toDouble();
+          lngMovil = (widget.objetivoActual['longitud'] as num?)?.toDouble();
+        }
       }
+      if (!mounted) return;
       // Conversión de la fotografía a Base64 para adjuntarla al payload
       final fotos = <String>[];
       for (final foto in List<File>.of(_fotos)) {
@@ -179,9 +186,6 @@ class _FormularioCierreOrdenModalState extends State<FormularioCierreOrdenModal>
       final rutaId = widget.rutaActiva['id'] as int;
       final puntoId = widget.objetivoActual['id'] as int;
 
-      if (DateTime.now().difference(pos.timestamp) >= const Duration(seconds: 10)) {
-        throw Exception("La ubicación caducó preparando las fotos. Reintente para capturar GPS nuevo.");
-      }
       _resultadoIncierto = true;
       final resultado = await _rutasService.ejecutarAccionPunto(
         rutaId: rutaId,

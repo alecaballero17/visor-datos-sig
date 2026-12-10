@@ -20,7 +20,8 @@
 __pycache__/
 *.pyc
 TestResults/
-artifacts/
+artifacts/*
+!artifacts/*.sql
 /.venv/
 # Flutter/Dart/Pub related
 **/doc/api/

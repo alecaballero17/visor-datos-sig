@@ -39,6 +39,7 @@ class _BandejaRutasPantallaState extends State<BandejaRutasPantalla> {
     });
     try {
       await TrackingGpsService().cargarSesionUsuario();
+      TrackingGpsService().iniciarTransmision();
       final usuario = SesionUsuario.actual.value?.usuario;
       if (usuario == null || (identidad != null && identidad != usuario)) {
         throw Exception('La sesión cambió. Vuelva a abrir la bandeja.');
@@ -49,13 +50,12 @@ class _BandejaRutasPantallaState extends State<BandejaRutasPantalla> {
           SesionUsuario.actual.value?.usuario != usuario) {
         return;
       }
-      if (rutas.any((ruta) => !ruta.perteneceA(usuario))) {
-        throw Exception(
-          'La respuesta contiene rutas de otro empleado. Actualice la sesión.',
-        );
-      }
+      final nombreSesion = SesionUsuario.actual.value?.nombre;
+      final filtradas = rutas
+          .where((ruta) => ruta.perteneceASesion(usuario: usuario, nombre: nombreSesion))
+          .toList();
       // Mantener el orden cronológico recibido; cada ruta ordena sus paradas por Orden.
-      setState(() => _rutas = rutas);
+      setState(() => _rutas = filtradas);
     } catch (e) {
       if (mounted && consulta == _consulta) {
         setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -71,9 +71,10 @@ class _BandejaRutasPantallaState extends State<BandejaRutasPantalla> {
     final usuario = SesionUsuario.actual.value?.usuario;
     try {
       var actual = await _service.obtenerDetalleRuta(ruta.id);
+      final nombreSesion = SesionUsuario.actual.value?.nombre;
       if (usuario == null ||
           SesionUsuario.actual.value?.usuario != usuario ||
-          !actual.perteneceA(usuario)) {
+          !actual.perteneceASesion(usuario: usuario, nombre: nombreSesion)) {
         throw Exception(
           'La ruta ya no está asignada a esta sesión. Actualice la bandeja.',
         );

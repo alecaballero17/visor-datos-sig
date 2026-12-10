@@ -786,6 +786,7 @@ window.arquis = (() => {
         if (!map || !ruta || !ruta.puntos || ruta.puntos.length === 0) return;
         ensureLayers();
         clearRutaTrabajo();
+        clearOptimizedRoute();
 
         const puntos = [...ruta.puntos].sort((a, b) => (a.orden || 0) - (b.orden || 0));
         let latlngs = [];
@@ -801,14 +802,25 @@ window.arquis = (() => {
         }
 
         const esCorte = (ruta.tipo || '').toLowerCase().includes('corte');
-        const colorRuta = esCorte ? '#ea4335' : '#1a73e8';
+        const colorRuta = esCorte ? '#dc2626' : '#2563eb';
 
-        // Trazado de conexión de la misión
+        if (latlngs.length >= 2) {
+            L.polyline(latlngs, {
+                color: '#ffffff',
+                weight: 8,
+                opacity: 0.9,
+                lineCap: 'round',
+                lineJoin: 'round'
+            }).addTo(rutasTrabajoLayer);
+        }
+
+        // Trazado de conexión de la misión sobre red vial
         const polyline = latlngs.length >= 2 ? L.polyline(latlngs, {
             color: colorRuta,
-            weight: 3.5,
-            dashArray: '6, 8',
-            opacity: 0.85
+            weight: 4.5,
+            opacity: 0.95,
+            lineCap: 'round',
+            lineJoin: 'round'
         }).addTo(rutasTrabajoLayer) : null;
 
         puntos.forEach((p, idx) => {

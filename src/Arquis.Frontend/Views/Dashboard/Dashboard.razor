@@ -6,7 +6,7 @@
 @inject IConfiguration Config
 @inject IUserFriendlyErrorService ErrorService
 
-<RealtimeUpdates OnUpdate="ActualizarCapasOperativas" Events="@(new[] { "ReceivePuntoActualizado", "ReceiveEstadoServicioActualizado" })" />
+<RealtimeUpdates OnUpdate="ActualizarCapasOperativas" Events="@(new[] { "ReceivePosicion", "ReceivePuntoActualizado", "ReceiveEstadoServicioActualizado" })" />
 
 <PageTitle>Visor SIG - Dashboard</PageTitle>
 
@@ -214,6 +214,7 @@
         {
             dotNetRef = DotNetObjectReference.Create(this);
             await JS.MapaAsync("arquis.init", dotNetRef);
+            await ActualizarMarcadoresOperariosEnVivo();
         }
     }
 
@@ -366,7 +367,42 @@
         Navigation.NavigateTo("/login");
     }
 
-    private async Task ActualizarCapasOperativas() => await JS.MapaAsync("arquis.refreshVisibleLayers");
+    private async Task ActualizarCapasOperativas()
+    {
+        await ActualizarMarcadoresOperariosEnVivo();
+        await JS.MapaAsync("arquis.refreshVisibleLayers");
+    }
+
+    private async Task ActualizarMarcadoresOperariosEnVivo()
+    {
+        try
+        {
+            var activos = await Http.GetFromJsonAsync<List<OperarioLiveMarkerDto>>("api/tracking/activos");
+            if (activos != null)
+            {
+                foreach (var op in activos)
+                {
+                    await JS.MapaAsync("arquis.updateOperarioMarker", op);
+                }
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private class OperarioLiveMarkerDto
+    {
+        public string OperarioId { get; set; } = "";
+        public string NombreOperario { get; set; } = "";
+        public string Rol { get; set; } = "";
+        public double Latitud { get; set; }
+        public double Longitud { get; set; }
+        public double Velocidad { get; set; }
+        public double Rumbo { get; set; }
+        public int Bateria { get; set; }
+        public DateTime Timestamp { get; set; }
+    }
 
     public void Dispose()
     {

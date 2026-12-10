@@ -66,6 +66,12 @@ public sealed class GeoDataService(ArquisDbContext context, IConfiguration confi
                 var lotesData = await qL.OrderByDescending(l => l.IdLote).Take(take)
                     .Select(l => new {
                         l,
+                        UV = l.Manzana != null ? l.Manzana.UV : null,
+                        MZA = l.Manzana != null ? l.Manzana.MZA : null,
+                        IdCodigo = context.CodigosFijos.Where(c => c.IdLote == l.IdLote).Select(c => (int?)c.IdCodigo).FirstOrDefault(),
+                        Titular = context.CodigosFijos.Where(c => c.IdLote == l.IdLote && c.Nombre != null && c.Nombre != "").Select(c => c.Nombre).FirstOrDefault(),
+                        CodFijo = context.CodigosFijos.Where(c => c.IdLote == l.IdLote && c.CodFijo != null).Select(c => c.CodFijo).FirstOrDefault(),
+                        CodF_SIG = context.CodigosFijos.Where(c => c.IdLote == l.IdLote && c.CodF_SIG != null).Select(c => c.CodF_SIG).FirstOrDefault(),
                         TieneAgua = context.CodigosFijos.Any(c => c.IdLote == l.IdLote)
                     }).ToListAsync(ct);
                 
@@ -74,7 +80,23 @@ public sealed class GeoDataService(ArquisDbContext context, IConfiguration confi
                     var point = x.l.Geom!.InteriorPoint;
                     return new {
                         type = "Feature", id = x.l.IdLote, geometry = ToGeoJsonGeometry(x.l.Geom!),
-                        properties = new { x.l.IdLote, x.l.IdOrigen, x.l.NroLote, x.l.IdManzana, TieneAgua = x.TieneAgua, AguaLongitud = point.X, AguaLatitud = point.Y }
+                        properties = new {
+                            x.l.IdLote,
+                            x.l.IdOrigen,
+                            x.l.NroLote,
+                            x.l.IdManzana,
+                            x.UV,
+                            x.MZA,
+                            x.IdCodigo,
+                            Titular = x.Titular,
+                            Dueno = x.Titular,
+                            Nombre = x.Titular,
+                            x.CodFijo,
+                            x.CodF_SIG,
+                            TieneAgua = x.TieneAgua,
+                            AguaLongitud = point.X,
+                            AguaLatitud = point.Y
+                        }
                     };
                 }));
                 break;
@@ -84,11 +106,35 @@ public sealed class GeoDataService(ArquisDbContext context, IConfiguration confi
                 if (bboxGeom != null) qC = qC.Where(c => c.Geom!.Intersects(bboxGeom));
                 if (!string.IsNullOrWhiteSpace(qStr)) qC = qC.Where(c => c.CodF_SIG!.Contains(qStr) || c.CodFijo.ToString()!.Contains(qStr) || c.Nombre!.Contains(qStr));
                 
-                var codigos = await qC.OrderByDescending(c => c.IdCodigo).Take(take).ToListAsync(ct);
+                var codigos = await qC.OrderByDescending(c => c.IdCodigo).Take(take)
+                    .Select(c => new {
+                        c,
+                        NroLote = c.Lote != null ? c.Lote.NroLote : null,
+                        UV = c.Lote != null && c.Lote.Manzana != null ? c.Lote.Manzana.UV : null,
+                        MZA = c.Lote != null && c.Lote.Manzana != null ? c.Lote.Manzana.MZA : null
+                    }).ToListAsync(ct);
                 isTruncated = codigos.Count >= take;
-                features.AddRange(codigos.Select(c => new {
-                    type = "Feature", id = c.IdCodigo, geometry = ToGeoJsonGeometry(c.Geom!),
-                    properties = new { c.IdCodigo, c.CodF_SQL, c.CodF_SIG, c.CodFijo, c.Nombre, c.Estado, c.EstadoVerificado, c.FechaCambioEstado, c.IdLote, c.Longitud, c.Latitud, TieneAgua = true }
+                features.AddRange(codigos.Select(x => new {
+                    type = "Feature", id = x.c.IdCodigo, geometry = ToGeoJsonGeometry(x.c.Geom!),
+                    properties = new {
+                        x.c.IdCodigo,
+                        x.c.CodF_SQL,
+                        x.c.CodF_SIG,
+                        x.c.CodFijo,
+                        x.c.Nombre,
+                        Titular = x.c.Nombre,
+                        Dueno = x.c.Nombre,
+                        x.NroLote,
+                        x.UV,
+                        x.MZA,
+                        x.c.Estado,
+                        x.c.EstadoVerificado,
+                        x.c.FechaCambioEstado,
+                        x.c.IdLote,
+                        x.c.Longitud,
+                        x.c.Latitud,
+                        TieneAgua = true
+                    }
                 }));
                 break;
 

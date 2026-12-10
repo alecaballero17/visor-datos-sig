@@ -42,14 +42,12 @@
         <!-- 1. MODO EN VIVO: TELEMETRÍA DE OPERARIOS  -->
         <!-- ========================================== -->
         <div class="d-flex justify-content-between align-items-center mb-2">
-            <span class="small text-muted fw-semibold text-uppercase" style="font-size:0.72rem;">
-                Cuadrillas Transmitiendo Señal GPS
+            <span class="small text-muted fw-semibold text-uppercase d-flex align-items-center gap-1" style="font-size:0.72rem;">
+                <span class="spinner-grow spinner-grow-sm text-success" style="width:7px; height:7px;" role="status"></span>
+                <span>Cuadrillas Transmitiendo Señal GPS (Tiempo Real)</span>
             </span>
             <div class="d-flex gap-1">
-                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 small" style="font-size:0.7rem;" @onclick="SimularMovimientoDemo">
-                    <i class="bi bi-play-circle me-1"></i>Simular Demo
-                </button>
-                <button type="button" class="btn btn-sm btn-light border py-0 px-2 small" style="font-size:0.7rem;" @onclick="CargarOperariosActivos">
+                <button type="button" class="btn btn-sm btn-light border py-0 px-2 small" style="font-size:0.7rem;" @onclick="CargarOperariosActivos" title="Actualizar telemetría">
                     <i class="bi bi-arrow-clockwise"></i>
                 </button>
             </div>
@@ -67,7 +65,7 @@
             <div class="text-center py-5 border rounded bg-white text-muted shadow-sm">
                 <i class="bi bi-phone fs-2 d-block mb-1 text-secondary"></i>
                 <div class="fw-semibold text-dark">No hay dispositivos transmitiendo actualmente</div>
-                <small class="d-block mt-1 px-3">Inicia la app móvil en terreno o presiona <strong>"Simular Demo"</strong> para generar telemetría en vivo.</small>
+                <small class="d-block mt-1 px-3">Inicia sesión en la app móvil en terreno con el GPS activo para recibir la ubicación en tiempo real.</small>
             </div>
         }
         else
@@ -345,7 +343,7 @@
     [Parameter] public string? PreselectedOperarioId { get; set; }
     [Parameter] public EventCallback OnCloseRequest { get; set; }
 
-    private string modoVista = "cumplimiento"; // "live", "historial", "cumplimiento"
+    private string modoVista = "live"; // "live", "historial", "cumplimiento"
     private bool isLoadingLive = false;
     private bool isLoadingHistorial = false;
     private bool isLoadingRuta = false;
@@ -414,6 +412,10 @@
         {
             var res = await Http.GetFromJsonAsync<List<TrackingPosicionLiveDto>>("/api/tracking/activos");
             operariosActivos = res ?? new();
+            foreach (var op in operariosActivos)
+            {
+                await JS.MapaAsync("arquis.updateOperarioMarker", op);
+            }
         }
         catch (Exception ex)
         {
@@ -538,51 +540,10 @@
         await JS.MapaAsync("arquis.clearRutaTrabajo");
     }
 
-    private async Task SimularMovimientoDemo()
-    {
-        var op = operarios.FirstOrDefault(o => o.OperarioId == selectedOperario) ?? operarios.FirstOrDefault();
-        var opId = op?.OperarioId ?? "Pedro";
-        var opNombre = op?.NombreOperario ?? "Pedro (Cortador)";
-        var opRol = op?.Rol ?? "Cortador";
-
-        var rnd = new Random();
-        var lat = -17.78100 + (rnd.NextDouble() - 0.5) * 0.008;
-        var lng = -63.18120 + (rnd.NextDouble() - 0.5) * 0.008;
-
-        try
-        {
-            await Http.PostAsJsonAsync("/api/tracking/posicion", new
-            {
-                operarioId = opId,
-                nombreOperario = opNombre,
-                rol = opRol,
-                latitud = lat,
-                longitud = lng,
-                velocidad = rnd.Next(15, 38),
-                rumbo = rnd.Next(0, 360),
-                bateria = rnd.Next(75, 98),
-                timestamp = DateTime.UtcNow,
-                enLinea = true
-            });
-
-            await CargarOperariosActivos();
-            await JS.MapaAsync("arquis.centerOnCoords", lat, lng, 17);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Error en simulación: {ex.Message}");
-        }
-    }
-
     private async Task ActualizarEnVivo()
     {
         await CargarOperarios();
-        if (modoVista == "live")
-        {
-            await CargarOperariosActivos();
-            foreach (var op in operariosActivos)
-                await JS.MapaAsync("arquis.updateOperarioMarker", op);
-        }
+        await CargarOperariosActivos();
         await CargarHojaDeRutaAsignada();
     }
 

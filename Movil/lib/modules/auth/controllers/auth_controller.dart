@@ -10,7 +10,7 @@ class AuthController {
 
   bool isLogin = true;
   bool isCargando = false;
-  String? tipoOperador; // 'Cortador' o 'Reconector'
+  String? tipoOperador = 'Cortador'; // 'Cortador' o 'Reconector'
   String? errorMessage;
   String? successMessage;
 
@@ -67,10 +67,9 @@ class AuthController {
       return false;
     }
 
-    if (tipoOperador == null || tipoOperador!.isEmpty) {
-      actualizar(() => errorMessage = 'Selecciona si eres Cortador o Reconector');
-      return false;
-    }
+    final rolElegido = (tipoOperador != null && tipoOperador!.trim().isNotEmpty)
+        ? tipoOperador!.trim()
+        : 'Cortador';
 
     actualizar(() {
       isCargando = true;
@@ -83,7 +82,7 @@ class AuthController {
         nombre,
         email,
         password,
-        rol: tipoOperador!,
+        rol: rolElegido,
       );
       actualizar(() {
         isCargando = false;

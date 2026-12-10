@@ -97,7 +97,8 @@ bd         Base de datos
   respaldos    BACKUP / RESTORE verificados (historial de msdb)
   consultas    consola SQL, conteos, tamaños, CSV, bitácoras, sesiones
   usuarios     crear, contraseña (PBKDF2 igual que el backend), roles, activar
-  capas        verificar SHP, importar, vincular, índices espaciales, reparar
+  capas        verificar SHP, importar, vincular, índices espaciales, reparar,
+               exportar capas a .sql portable (datos generados -> produccion)
 services   Servicios
   build        compilar/publicar backend, frontend y migrador; format; vulnerables
   dev          modo desarrollo desde el código (PID + logs en .setup/)

@@ -61,12 +61,9 @@
                     <!-- TAB 1: OPERARIOS EN VIVO -->
                     <div class="d-flex justify-content-between align-items-center mb-3">
                         <span class="small text-muted fw-semibold text-uppercase" style="font-size:0.75rem; letter-spacing:0.3px;">
-                            Dispositivos Móviles Conectados Actualmente
+                            Dispositivos Móviles Conectados Actualmente (Tiempo Real)
                         </span>
                         <div class="d-flex gap-2">
-                            <button type="button" class="btn btn-sm btn-outline-primary" style="font-size:0.78rem;" @onclick="SimularMovimientoDemo">
-                                <i class="bi bi-play-circle me-1"></i>Simular Movimiento de Prueba
-                            </button>
                             <button type="button" class="btn btn-sm btn-light border" style="font-size:0.78rem;" @onclick="CargarOperariosActivos">
                                 <i class="bi bi-arrow-clockwise me-1"></i>Refrescar
                             </button>
@@ -78,7 +75,7 @@
                         <div class="text-center py-5 border rounded bg-light" style="border-color:#dadce0 !important;">
                             <i class="bi bi-phone text-muted fs-1 mb-2 d-block"></i>
                             <div class="fw-semibold text-dark">No hay dispositivos transmitiendo en este momento</div>
-                            <small class="text-muted d-block mt-1">Abre la app móvil en tu teléfono o presiona "Simular Movimiento de Prueba" para ver la transmisión en vivo.</small>
+                            <small class="text-muted d-block mt-1">Inicia sesión en la app móvil con el GPS activo para ver la transmisión en tiempo real.</small>
                         </div>
                     }
                     else
@@ -759,41 +756,6 @@
     {
         await JS.MapaAsync("arquis.showRutaTrabajo", ruta);
         await Close();
-    }
-
-    private async Task SimularMovimientoDemo()
-    {
-        try
-        {
-            var opDemo = listaOperarios.FirstOrDefault();
-            var opId = opDemo?.OperarioId ?? "operario_campo";
-            var opNombre = opDemo?.NombreOperario ?? "Operario de Campo";
-            var opRol = opDemo?.Rol ?? "Cortador";
-
-            var rnd = new Random();
-            var latDelta = (rnd.NextDouble() - 0.5) * 0.001;
-            var lngDelta = (rnd.NextDouble() - 0.5) * 0.001;
-            var nuevoPunto = new TrackingPosicionDto
-            {
-                OperarioId = opId,
-                NombreOperario = opNombre,
-                Rol = opRol,
-                Latitud = -17.78180 + latDelta,
-                Longitud = -63.18220 + lngDelta,
-                Rumbo = rnd.Next(0, 360),
-                Velocidad = rnd.Next(10, 35),
-                Bateria = rnd.Next(80, 95),
-                Timestamp = DateTime.UtcNow
-            };
-
-            await Http.PostAsJsonAsync("/api/tracking/posicion", nuevoPunto);
-            await CargarOperariosActivos();
-            await JS.MapaAsync("arquis.updateOperarioMarker", nuevoPunto);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Error al simular movimiento: {ex.Message}");
-        }
     }
 
     private async Task GuardarNuevaRuta()

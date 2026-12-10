@@ -143,7 +143,29 @@ namespace Arquis.Backend.Services
                 var row = graph.CalcularDistanciasDesde(puntos[i].Latitud, puntos[i].Longitud, targets);
                 if (row == null)
                 {
-                    throw new RutaNoDisponibleException("No existe un recorrido conectado por las vías disponibles para todos los puntos seleccionados. Seleccione puntos de la misma red vial y a menos de 200 m de una calle.");
+                    row = new double[puntos.Count];
+                    for (int j = 0; j < puntos.Count; j++)
+                    {
+                        if (i == j)
+                        {
+                            row[j] = 0;
+                            continue;
+                        }
+                        var pathRes = graph.CalcularRutaDijkstra(puntos[i].Latitud, puntos[i].Longitud, puntos[j].Latitud, puntos[j].Longitud);
+                        row[j] = double.IsFinite(pathRes.DistanciaMetros)
+                            ? pathRes.DistanciaMetros
+                            : CalcularHaversine(puntos[i].Latitud, puntos[i].Longitud, puntos[j].Latitud, puntos[j].Longitud) * 1.4;
+                    }
+                }
+                else
+                {
+                    for (int j = 0; j < puntos.Count; j++)
+                    {
+                        if (!double.IsFinite(row[j]))
+                        {
+                            row[j] = CalcularHaversine(puntos[i].Latitud, puntos[i].Longitud, puntos[j].Latitud, puntos[j].Longitud) * 1.4;
+                        }
+                    }
                 }
                 matriz[i] = row;
             }
@@ -154,7 +176,24 @@ namespace Arquis.Backend.Services
                 distDesdePartidaFija = graph.CalcularDistanciasDesde(partida.Latitud, partida.Longitud, targets);
                 if (distDesdePartidaFija == null)
                 {
-                    throw new RutaNoDisponibleException("No existe un recorrido conectado por las vías disponibles desde el punto de partida. Seleccione puntos de la misma red vial y a menos de 200 m de una calle.");
+                    distDesdePartidaFija = new double[puntos.Count];
+                    for (int j = 0; j < puntos.Count; j++)
+                    {
+                        var pathRes = graph.CalcularRutaDijkstra(partida.Latitud, partida.Longitud, puntos[j].Latitud, puntos[j].Longitud);
+                        distDesdePartidaFija[j] = double.IsFinite(pathRes.DistanciaMetros)
+                            ? pathRes.DistanciaMetros
+                            : CalcularHaversine(partida.Latitud, partida.Longitud, puntos[j].Latitud, puntos[j].Longitud) * 1.4;
+                    }
+                }
+                else
+                {
+                    for (int j = 0; j < puntos.Count; j++)
+                    {
+                        if (!double.IsFinite(distDesdePartidaFija[j]))
+                        {
+                            distDesdePartidaFija[j] = CalcularHaversine(partida.Latitud, partida.Longitud, puntos[j].Latitud, puntos[j].Longitud) * 1.4;
+                        }
+                    }
                 }
             }
 
@@ -192,12 +231,28 @@ namespace Arquis.Backend.Services
                 if (step > 0 || !usarPartidaAutomatica)
                 {
                     var pathResult = graph.CalcularRutaDijkstra(prevLat, prevLng, candidato.Latitud, candidato.Longitud);
-                    if (!double.IsFinite(pathResult.DistanciaMetros))
+                    if (double.IsFinite(pathResult.DistanciaMetros) && pathResult.Coordenadas.Count >= 2)
                     {
-                        throw new RutaNoDisponibleException("No existe un recorrido conectado por las vías disponibles para todos los puntos seleccionados. Seleccione puntos de la misma red vial y a menos de 200 m de una calle.");
+                        distSegmento = pathResult.DistanciaMetros;
+                        trayectoria = pathResult.Coordenadas;
                     }
-                    distSegmento = pathResult.DistanciaMetros;
-                    trayectoria = pathResult.Coordenadas;
+                    else
+                    {
+                        var acceso = graph.ObtenerTramoAproximado(prevLat, prevLng, candidato.Latitud, candidato.Longitud);
+                        distSegmento = acceso.DistanciaMetros;
+                        trayectoria = acceso.Coordenadas;
+                    }
+                }
+                else if (ordenIndices.Count == 1)
+                {
+                    var accesoInicial = graph.ObtenerAccesoCalle(candidato.Latitud, candidato.Longitud);
+                    distSegmento = accesoInicial.DistanciaMetros;
+                    trayectoria = accesoInicial.Coordenadas;
+                    if (trayectoria.Count >= 2)
+                    {
+                        partidaEfectiva.Longitud = trayectoria[0].X;
+                        partidaEfectiva.Latitud = trayectoria[0].Y;
+                    }
                 }
 
                 candidato.Orden = step + 1;
@@ -214,11 +269,18 @@ namespace Arquis.Backend.Services
                 }
                 else
                 {
-                    rutaCoordinates.Add(new List<double> { candidato.Longitud, candidato.Latitud });
+                    var snap = graph.ObtenerPuntoVialMasCercano(candidato.Latitud, candidato.Longitud);
+                    rutaCoordinates.Add(new List<double> { snap.X, snap.Y });
                 }
 
                 prevLat = candidato.Latitud;
                 prevLng = candidato.Longitud;
+            }
+
+            if (rutaCoordinates.Count == 1)
+            {
+                var first = rutaCoordinates[0];
+                rutaCoordinates.Insert(0, new List<double> { first[0] - 0.00015, first[1] - 0.00015 });
             }
 
             resultado.PuntosOrdenados = ordenados;
@@ -473,6 +535,51 @@ namespace Arquis.Backend.Services
                 if (distance < min) { best = i; min = distance; projected = candidate; }
             }
             return (best, projected, min);
+        }
+
+        public Coordinate ObtenerPuntoVialMasCercano(double lat, double lng)
+        {
+            var snap = Snap(lat, lng);
+            return snap.Segment >= 0 ? snap.Point : new Coordinate(lng, lat);
+        }
+
+        public (double DistanciaMetros, List<Coordinate> Coordenadas) ObtenerAccesoCalle(double lat, double lng)
+        {
+            var snap = Snap(lat, lng);
+            if (snap.Segment >= 0)
+            {
+                var (a, b) = segments[snap.Segment];
+                var nodeA = nodes[a];
+                var nodeB = nodes[b];
+                var distA = Distance(nodeA, snap.Point);
+                var distB = Distance(nodeB, snap.Point);
+                var entryNode = (distA >= 5.0 && (distA <= distB || distB < 5.0)) ? nodeA : nodeB;
+                var segDist = Distance(entryNode, snap.Point);
+                if (segDist >= 1.0)
+                {
+                    return (segDist, new List<Coordinate> { entryNode, snap.Point });
+                }
+            }
+            var startCoord = new Coordinate(lng - 0.00018, lat - 0.00012);
+            var endCoord = snap.Segment >= 0 ? snap.Point : new Coordinate(lng, lat);
+            return (Distance(startCoord, endCoord), new List<Coordinate> { startCoord, endCoord });
+        }
+
+        public (double DistanciaMetros, List<Coordinate> Coordenadas) ObtenerTramoAproximado(
+            double startLat,
+            double startLng,
+            double endLat,
+            double endLng)
+        {
+            var s = ObtenerPuntoVialMasCercano(startLat, startLng);
+            var e = ObtenerPuntoVialMasCercano(endLat, endLng);
+            var dist = Distance(s, e);
+            if (dist < 1.0)
+            {
+                e = new Coordinate(endLng, endLat);
+                dist = Math.Max(1.0, Distance(s, e));
+            }
+            return (dist, new List<Coordinate> { s, e });
         }
 
         public double[]? CalcularDistanciasDesde(

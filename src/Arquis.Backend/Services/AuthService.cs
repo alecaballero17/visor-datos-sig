@@ -55,8 +55,7 @@ public sealed class AuthService(ArquisDbContext context)
 
         var esMovil = string.Equals(request.Origen, "movil", StringComparison.OrdinalIgnoreCase);
         var nombreRolObjetivo = esMovil
-            ? (NormalizarRolRegistroMovil(request.Rol)
-                ?? throw new ArgumentException("Debe especificar si la cuenta es Cortador o Reconector."))
+            ? (NormalizarRolRegistroMovil(request.Rol) ?? "Cortador")
             : "Consultor";
 
         var rolObjetivo = await context.Roles

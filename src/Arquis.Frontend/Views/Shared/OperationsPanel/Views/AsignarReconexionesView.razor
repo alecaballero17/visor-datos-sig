@@ -157,7 +157,9 @@
                                     </div>
                                 </div>
                                 <div class="text-end text-nowrap">
-                                    <span class="badge bg-info-subtle text-dark" style="font-size:0.68rem;">Candidato (estado 0)</span>
+                                    <span class="badge @(ent.Estado == 0 ? "bg-info-subtle text-dark" : (ent.Estado == 3 ? "bg-danger-subtle text-danger" : "bg-secondary-subtle text-dark"))" style="font-size:0.68rem;">
+                                        @(ent.Estado == 0 ? "Para reconexión" : (ent.Estado == 3 ? "Cortado" : "Suministro"))
+                                    </span>
                                     <button type="button" class="btn btn-sm btn-link p-0 ms-1 text-muted" @onclick="() => CentrarEnMapa(ent.Latitud, ent.Longitud)" title="Ver en mapa">
                                         <i class="bi bi-eye"></i>
                                     </button>
@@ -765,6 +767,10 @@
                 ticketTitulo = "";
                 ticketObservaciones = "";
                 await JS.MapaAsync("arquis.clearOptimizedRoute");
+                if (data?.Ruta != null)
+                {
+                    await JS.MapaAsync("arquis.showRutaTrabajo", data.Ruta);
+                }
                 await CargarTickets();
                 await CargarEntidades();
                 vistaActual = "tickets";
@@ -814,6 +820,10 @@
             {
                 var data = await res.Content.ReadFromJsonAsync<CrearTicketRespuestaDto>();
                 mensajeExito = data?.Mensaje ?? $"Se asignaron {cantidadMasiva} reconexiones distribuidas entre los reconectores seleccionados.";
+                if (data?.Rutas != null && data.Rutas.Count > 0)
+                {
+                    await JS.MapaAsync("arquis.showRutaTrabajo", data.Rutas[0]);
+                }
                 await CargarTickets();
                 vistaActual = "tickets";
             }
@@ -859,8 +869,6 @@
         if (tk.Puntos != null && tk.Puntos.Count > 0)
         {
             await JS.MapaAsync("arquis.showRutaTrabajo", tk);
-            var primerPunto = tk.Puntos.First();
-            await JS.MapaAsync("arquis.centerOnCoords", primerPunto.Latitud, primerPunto.Longitud, 16);
             await OnVerRutaEnMapa.InvokeAsync(tk);
         }
     }
@@ -882,9 +890,11 @@
     public class EntidadDisponibleDto
     {
         public int IdCodigo { get; set; }
+        public int? IdLote { get; set; }
         public string CodigoSuministro { get; set; } = "";
         public string Titular { get; set; } = "";
         public string Direccion { get; set; } = "";
+        public int Estado { get; set; }
         public double Latitud { get; set; }
         public double Longitud { get; set; }
     }
@@ -940,6 +950,8 @@
     public class CrearTicketRespuestaDto
     {
         public string? Mensaje { get; set; }
+        public TicketRutaDto? Ruta { get; set; }
+        public List<TicketRutaDto>? Rutas { get; set; }
     }
 
     public class ErrorDto

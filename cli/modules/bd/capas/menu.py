@@ -2,7 +2,7 @@ from cli.core import shell, ui
 from cli.core.menu import Menu
 from cli.core.paths import EDITOR, ROOT
 
-from . import espacial, importar, verificar
+from . import espacial, exportar, importar, verificar
 
 
 def abrir_editor() -> None:
@@ -18,6 +18,7 @@ MENU.agregar("copiar", "Copiar capas desde otra carpeta", verificar.copiar, requ
 MENU.agregar("importar", "Importar todas las capas", importar.importar, requiere=("base", "shp", "pyshp"))
 MENU.agregar("importar-una", "Importar una capa", importar.importar_una, requiere=("base", "shp", "pyshp"))
 MENU.agregar("comparar", "Comparar SHP vs base", verificar.comparar, requiere=("base", "shp"))
+MENU.agregar("exportar", "Exportar capas a .sql (produccion)", exportar.exportar, requiere=("base",))
 MENU.agregar("stats", "Estadisticas espaciales", espacial.estadisticas)
 MENU.agregar("vincular", "Vincular lotes/manzanas/codigos", espacial.vincular)
 MENU.agregar("reparar", "Reparar geometrias invalidas", espacial.reparar)

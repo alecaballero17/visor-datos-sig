@@ -146,6 +146,17 @@ class RutaTrabajo {
     operarioAsignado,
   ].any((op) => op?.trim().toLowerCase() == usuario.trim().toLowerCase());
 
+  bool perteneceASesion({required String usuario, String? nombre}) {
+    final u = usuario.trim().toLowerCase();
+    final n = (nombre ?? '').trim().toLowerCase();
+    return [operarioId, operarioAsignado].any((op) {
+      if (op == null) return false;
+      final val = op.trim().toLowerCase();
+      if (val.isEmpty) return false;
+      return val == u || (n.isNotEmpty && val == n);
+    });
+  }
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'codigo': codigo,
