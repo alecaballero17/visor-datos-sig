@@ -1,6 +1,6 @@
 ﻿-- ================================================================
 -- Exportacion de capas SIG (Manzanas, Lotes, Vias, CodigosFijos)
--- Origen : .\SQLSERVER / VisorDatosSIG  (2026-12-10 14:48)
+-- Origen : .\SQLSERVER / VisorDatosSIG  (2026-12-10 14:49)
 -- Alcance: solo datos generados
 -- Generado por: arquis bd capas exportar
 --
