@@ -4,6 +4,7 @@ Uses clean SVG vector icons and extracts vocabularies directly from the map.
 """
 import json
 import time
+from pathlib import Path
 from typing import Optional, Dict, Any, Tuple
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QToolBar,
@@ -149,6 +150,12 @@ class MainWindow(QMainWindow):
         self.act_save_db.setToolTip("Inyecta directamente todos los vectores nuevos y modificados en las tablas de VisorDatosSIG (SQL Server)")
         self.act_save_db.triggered.connect(self._save_all_to_database)
         self.toolbar.addAction(self.act_save_db)
+
+        # Exportar datos generados a script .sql listo para produccion
+        self.act_export_prod = QAction(get_svg_icon("database_export", "#f59e0b"), "Exportar Generados a Producción (.sql)", self)
+        self.act_export_prod.setToolTip("Genera artifacts/capas-sig-produccion.sql con los datos generados, listo para aplicar en el SQL Server de produccion")
+        self.act_export_prod.triggered.connect(self._export_generated_to_production)
+        self.toolbar.addAction(self.act_export_prod)
 
     def _build_layers_dock(self):
         dock = QDockWidget("Capas y Mapa Base", self)
@@ -538,11 +545,13 @@ class MainWindow(QMainWindow):
             self._update_layers_tree()
             self.map_widget.fly_to_extent(target_mza.bbox)
             if ok_inj and cnt_inj > 0:
+                prod_info = self._export_generated_to_production(silencioso=True)
+                extra = f"\n\nSQL produccion: {prod_info}" if prod_info else ""
                 self.status_bar.showMessage(f"Generados e inyectados {cnt_inj} registros en BD ({db_sync.database}).", 5000)
                 QMessageBox.information(
                     self,
                     "Lotes Inyectados en BD",
-                    f"¡Zas! Se generaron e inyectaron {cnt_inj} lotes y conexiones de agua directamente en la base de datos de la plataforma ({db_sync.database})."
+                    f"¡Zas! Se generaron e inyectaron {cnt_inj} lotes y conexiones de agua directamente en la base de datos de la plataforma ({db_sync.database}).{extra}"
                 )
             else:
                 self.status_bar.showMessage(f"Generados {len(new_lotes)} lotes en memoria.", 4000)
@@ -596,7 +605,9 @@ class MainWindow(QMainWindow):
         if ok:
             self._update_layers_tree()
             if count > 0:
-                success_msg = f"¡Éxito! Se inyectaron {count} registros directamente en la base de datos VisorDatosSIG."
+                prod_info = self._export_generated_to_production(silencioso=True)
+                extra = f"\n\nSQL produccion: {prod_info}" if prod_info else ""
+                success_msg = f"¡Éxito! Se inyectaron {count} registros directamente en la base de datos VisorDatosSIG.{extra}"
                 self.status_bar.showMessage(success_msg, 5000)
                 self.map_widget.run_js(f"showToast('{success_msg}');")
                 QMessageBox.information(
@@ -613,4 +624,42 @@ class MainWindow(QMainWindow):
                 "Error al Inyectar en Base de Datos",
                 f"Ocurrió un error al inyectar en SQL Server:\n\n{msg}"
             )
+
+    def _export_generated_to_production(self, silencioso: bool = False):
+        """
+        Genera artifacts/capas-sig-produccion.sql con los datos generados,
+        reutilizando cli.modules.bd.capas.exportar (misma logica que
+        `arquis bd capas exportar`). Devuelve la ruta del .sql o None.
+        """
+        try:
+            from cli.modules.bd.capas import exportar as cli_exportar
+        except Exception as e:
+            if not silencioso:
+                QMessageBox.warning(self, "Exportar Producción", f"No se pudo cargar el módulo de exportación de la CLI:\n{e}")
+            return None
+
+        destino = Path(__file__).resolve().parents[2] / "artifacts" / "capas-sig-produccion.sql"
+        cfg = {
+            "DB_SERVER": db_sync.get_active_server(),
+            "DB_NAME": db_sync.database,
+            "DB_AUTH": "windows",
+            "DB_TRUST_CERT": "true",
+        }
+        try:
+            ruta, total = cli_exportar.generar_archivo(destino, generados=True, cfg=cfg)
+        except Exception as e:
+            if not silencioso:
+                QMessageBox.warning(self, "Exportar Producción", f"Error generando el .sql de producción:\n{e}")
+            return None
+
+        if not silencioso:
+            QMessageBox.information(
+                self,
+                "SQL de Producción Generado",
+                f"Se exportaron {total} registros generados a:\n{ruta}\n\n"
+                "Para subirlo a produccion copie este archivo al servidor y ejecute:\n"
+                "  sudo ./arquis.sh bd scripts archivo-libre\n"
+                "(o sqlcmd -S <servidor> -d <base> -i capas-sig-produccion.sql -f 65001)"
+            )
+        return str(ruta)
 

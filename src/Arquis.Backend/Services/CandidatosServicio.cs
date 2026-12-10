@@ -17,6 +17,9 @@ public static class CandidatosServicio
     public static Expression<Func<CodigoFijo, bool>> ElegiblesParaCorte() =>
         c => c.Estado == 2 || c.Estado == 1;
 
+    public static Expression<Func<CodigoFijo, bool>> ElegiblesParaReconexion() =>
+        c => c.Estado == 0 || c.Estado == 3 || c.Estado == 1;
+
     public static Expression<Func<CodigoFijo, bool>> PuedePasarAReconexion(int id) =>
         c => c.IdCodigo == id && c.Estado == 3;
 }
