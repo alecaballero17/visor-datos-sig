@@ -3,25 +3,30 @@ import '../../models/secuencia_atencion.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../services/lectura_ocr_service.dart';
 import '../../services/rutas_trabajo_service.dart';
 import '../../services/tracking_gps_service.dart';
 
 /// Modal completo de Cierre de Orden Operativa (RF-MOB-04 & RF-MOB-05)
 /// Integra:
 /// 1. Selector Cortado/Reconectado vs Observado (con motivos predefinidos)
-/// 2. Campo numérico para Lectura del Medidor
+/// 2. Campo numérico para Lectura del Medidor (con autocompletado OCR vía Gemini)
 /// 3. Captura opcional de una fotografía de cámara
 /// 4. Validación geográfica y temporal antifraude (RN-01, radio de 30 m)
 class FormularioCierreOrdenModal extends StatefulWidget {
   final Map<String, dynamic> rutaActiva;
   final Map<String, dynamic> objetivoActual;
   final Function(String estadoFinal)? onCompletadoExitoso;
+  final LecturaOcrService? ocrService;
+  final Future<File?> Function()? capturarFotoOverride;
 
   const FormularioCierreOrdenModal({
     super.key,
     required this.rutaActiva,
     required this.objetivoActual,
     this.onCompletadoExitoso,
+    this.ocrService,
+    this.capturarFotoOverride,
   });
 
   static Future<bool?> mostrar({
@@ -53,6 +58,8 @@ class FormularioCierreOrdenModal extends StatefulWidget {
 
 class _FormularioCierreOrdenModalState extends State<FormularioCierreOrdenModal> {
   final RutasTrabajoService _rutasService = RutasTrabajoService();
+  late final LecturaOcrService _ocrService =
+      widget.ocrService ?? LecturaOcrService();
   final ImagePicker _picker = ImagePicker();
 
   final TextEditingController _lecturaCtrl = TextEditingController();
@@ -65,6 +72,10 @@ class _FormularioCierreOrdenModalState extends State<FormularioCierreOrdenModal>
   bool _isCargando = false;
   bool _resultadoIncierto = false;
   bool _capturandoFoto = false;
+  bool _analizandoLectura = false;
+  bool _ocrDetectoLectura = false;
+  String? _mensajeOcr;
+  int _solicitudOcrId = 0;
   String? _errorMessage;
 
   final List<String> _motivosPredefinidos = [
@@ -88,21 +99,31 @@ class _FormularioCierreOrdenModalState extends State<FormularioCierreOrdenModal>
   Future<void> _capturarFoto(ImageSource source, {int? reemplazar}) async {
     if (_isCargando || _capturandoFoto || (reemplazar == null && _fotos.isNotEmpty)) return;
     setState(() => _capturandoFoto = true);
+    File? archivoCapturado;
     try {
-      final XFile? image = await _picker.pickImage(
-        source: source,
-        imageQuality: 80,
-        maxWidth: 1280,
-      );
+      if (widget.capturarFotoOverride != null) {
+        archivoCapturado = await widget.capturarFotoOverride!();
+      } else {
+        final XFile? image = await _picker.pickImage(
+          source: source,
+          imageQuality: 80,
+          maxWidth: 1280,
+        );
+        if (image != null) {
+          archivoCapturado = File(image.path);
+        }
+      }
 
-      if (image != null && mounted && !_isCargando) {
+      if (archivoCapturado != null && mounted && !_isCargando) {
         setState(() {
           if (reemplazar == null) {
-            _fotos.add(File(image.path));
+            _fotos.add(archivoCapturado!);
           } else {
-            _fotos[reemplazar] = File(image.path);
+            _fotos[reemplazar] = archivoCapturado!;
           }
           _errorMessage = null;
+          _mensajeOcr = null;
+          _ocrDetectoLectura = false;
         });
       }
     } catch (e) {
@@ -113,6 +134,51 @@ class _FormularioCierreOrdenModalState extends State<FormularioCierreOrdenModal>
     } finally {
       if (mounted) setState(() => _capturandoFoto = false);
     }
+
+    if (archivoCapturado != null && mounted && _estadoSeleccionado == 'Ejecutado') {
+      await _analizarLecturaFoto(archivoCapturado);
+    }
+  }
+
+  Future<void> _analizarLecturaFoto(File archivo) async {
+    if (_isCargando || !mounted) return;
+    final int solicitudActual = ++_solicitudOcrId;
+    setState(() {
+      _analizandoLectura = true;
+      _ocrDetectoLectura = false;
+      _mensajeOcr = 'Leyendo número del medidor desde la fotografía...';
+    });
+
+    final resultado = await _ocrService.extraerLecturaDesdeArchivo(archivo);
+    if (!mounted || solicitudActual != _solicitudOcrId) return;
+
+    final lecturaTexto = resultado.lecturaFormateada;
+    setState(() {
+      _analizandoLectura = false;
+      if (resultado.detectada && lecturaTexto != null) {
+        _lecturaCtrl.text = lecturaTexto;
+        _ocrDetectoLectura = true;
+        _errorMessage = null;
+        _mensajeOcr =
+            'Lectura detectada automáticamente (confianza ${resultado.confianza}). Verifique el valor antes de confirmar.';
+      } else {
+        _ocrDetectoLectura = false;
+        final motivo = resultado.error ?? resultado.observacion;
+        _mensajeOcr = motivo != null && motivo.isNotEmpty
+            ? '$motivo Puede ingresar la lectura manualmente.'
+            : 'No se pudo leer el número en la foto. Puede ingresarlo manualmente.';
+      }
+    });
+  }
+
+  void _eliminarFoto(int index) {
+    _solicitudOcrId++;
+    setState(() {
+      _fotos.removeAt(index);
+      _analizandoLectura = false;
+      _ocrDetectoLectura = false;
+      _mensajeOcr = null;
+    });
   }
 
   void _mostrarOpcionesFoto() {
@@ -120,7 +186,7 @@ class _FormularioCierreOrdenModalState extends State<FormularioCierreOrdenModal>
   }
 
   Future<void> _guardarRegistro() async {
-    if (_isCargando || _capturandoFoto) return;
+    if (_isCargando || _capturandoFoto || _analizandoLectura) return;
     final esCorte = (widget.rutaActiva['tipo'] ?? '').toString().toLowerCase().contains('corte');
     final lecturaValidada = double.tryParse(_lecturaCtrl.text.trim().replaceAll(',', '.'));
     final estadoFinal = _estadoSeleccionado == 'Observado'
@@ -480,33 +546,112 @@ class _FormularioCierreOrdenModalState extends State<FormularioCierreOrdenModal>
                       decoration: InputDecoration(
                         labelText: "Lectura / Avance Actual del Medidor (m³)",
                         labelStyle: const TextStyle(color: Colors.white70, fontSize: 13),
-                        hintText: "Ej. 00482.50",
+                        hintText: "Ej. 00482.50 (o tome foto para autocompletar)",
                         hintStyle: const TextStyle(color: Colors.white30),
                         prefixIcon: const Icon(Icons.speed, color: Color(0xFF38BDF8), size: 20),
+                        suffixIcon: _analizandoLectura
+                            ? const Padding(
+                                padding: EdgeInsets.all(12),
+                                child: SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Color(0xFF38BDF8),
+                                  ),
+                                ),
+                              )
+                            : (_ocrDetectoLectura
+                                ? const Icon(Icons.auto_awesome, color: Color(0xFF10B981), size: 18)
+                                : null),
                         filled: true,
                         fillColor: const Color(0xFF0F172A),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                       ),
                     ),
+                    if (_mensajeOcr != null) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: (_analizandoLectura
+                                  ? const Color(0xFF38BDF8)
+                                  : (_ocrDetectoLectura
+                                      ? const Color(0xFF10B981)
+                                      : const Color(0xFFF59E0B)))
+                              .withAlpha(25),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: _analizandoLectura
+                                ? const Color(0xFF38BDF8)
+                                : (_ocrDetectoLectura
+                                    ? const Color(0xFF10B981)
+                                    : const Color(0xFFF59E0B)),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              _analizandoLectura
+                                  ? Icons.document_scanner_outlined
+                                  : (_ocrDetectoLectura
+                                      ? Icons.check_circle_outline
+                                      : Icons.info_outline),
+                              size: 16,
+                              color: _analizandoLectura
+                                  ? const Color(0xFF38BDF8)
+                                  : (_ocrDetectoLectura
+                                      ? const Color(0xFF10B981)
+                                      : const Color(0xFFF59E0B)),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _mensajeOcr!,
+                                style: TextStyle(
+                                  color: _analizandoLectura
+                                      ? const Color(0xFF38BDF8)
+                                      : (_ocrDetectoLectura
+                                          ? const Color(0xFF10B981)
+                                          : const Color(0xFFF59E0B)),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
 
                   const SizedBox(height: 14),
 
-                  const Text('Fotografía opcional (máximo una)', style: TextStyle(color: Colors.white)),
+                  const Text('Fotografía del medidor (opcional, máximo una — autocompleta la lectura)', style: TextStyle(color: Colors.white, fontSize: 13)),
                   for (var i = 0; i < _fotos.length; i++)
                     ListTile(
+                      contentPadding: EdgeInsets.zero,
                       leading: Image.file(_fotos[i], width: 64, height: 64, fit: BoxFit.cover),
                       title: Text('Fotografía ${i + 1}', style: const TextStyle(color: Colors.white)),
                       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                        IconButton(tooltip: 'Repetir foto', icon: const Icon(Icons.camera_alt),
+                        if (_estadoSeleccionado == 'Ejecutado')
+                          IconButton(
+                            tooltip: 'Volver a leer número',
+                            icon: const Icon(Icons.document_scanner_outlined, color: Color(0xFF38BDF8)),
+                            onPressed: (_isCargando || _analizandoLectura)
+                                ? null
+                                : () => _analizarLecturaFoto(_fotos[i]),
+                          ),
+                        IconButton(tooltip: 'Repetir foto', icon: const Icon(Icons.camera_alt, color: Colors.white70),
                           onPressed: _isCargando ? null : () => _capturarFoto(ImageSource.camera, reemplazar: i)),
-                        IconButton(tooltip: 'Eliminar foto', icon: const Icon(Icons.delete_outline),
-                          onPressed: _isCargando ? null : () => setState(() => _fotos.removeAt(i))),
+                        IconButton(tooltip: 'Eliminar foto', icon: const Icon(Icons.delete_outline, color: Colors.white70),
+                          onPressed: _isCargando ? null : () => _eliminarFoto(i)),
                       ]),
                     ),
                   if (_fotos.isEmpty)
                     TextButton.icon(onPressed: _isCargando ? null : _mostrarOpcionesFoto,
-                      icon: const Icon(Icons.add_a_photo), label: const Text('Tomar fotografía')),
+                      icon: const Icon(Icons.add_a_photo), label: const Text('Tomar fotografía del medidor')),
 
                   const SizedBox(height: 14),
 
@@ -570,7 +715,7 @@ class _FormularioCierreOrdenModalState extends State<FormularioCierreOrdenModal>
                       Expanded(
                         flex: 2,
                         child: ElevatedButton.icon(
-                          onPressed: _isCargando ? null : _guardarRegistro,
+                          onPressed: (_isCargando || _analizandoLectura) ? null : _guardarRegistro,
                           style: ElevatedButton.styleFrom(
                             backgroundColor: _estadoSeleccionado == 'Observado'
                                 ? const Color(0xFFF59E0B)
