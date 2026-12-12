@@ -9,7 +9,7 @@ namespace Arquis.Backend.Services;
 public sealed class LecturaMedidorOcrService
 {
     private const int MaxImagenBytes = 8 * 1024 * 1024;
-    private const string ModeloPorDefecto = "gemini-2.5-flash";
+    private const string ModeloPorDefecto = "gemini-3.5-flash-lite";
 
     private static readonly HashSet<string> MimeTypesPermitidos = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -134,6 +134,8 @@ public sealed class LecturaMedidorOcrService
             {
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>
                     "La clave de Gemini (GEMINI_API_KEY) es inválida o no tiene permisos.",
+                HttpStatusCode.NotFound =>
+                    $"El modelo de Gemini configurado ('{model}') no está disponible. Actualice Gemini:Model o GEMINI_MODEL.",
                 HttpStatusCode.TooManyRequests =>
                     "Se alcanzó el límite temporal de consultas de Gemini. Intente de nuevo o ingrese la lectura manualmente.",
                 _ =>

@@ -85,7 +85,7 @@ backend:
      {
        "Gemini": {
          "ApiKey": "TU_API_KEY_DE_GEMINI",
-         "Model": "gemini-2.5-flash"
+         "Model": "gemini-3.5-flash-lite"
        }
      }
      ```
@@ -97,8 +97,8 @@ backend:
      powershell -ExecutionPolicy Bypass -File .\iniciar.ps1
      ```
 
-     *(Opcional: puede cambiar el modelo definiendo `$env:GEMINI_MODEL`, por ejemplo
-     `gemini-2.5-flash-lite`; por defecto usa `gemini-2.5-flash`.)*
+     *(Opcional: puede cambiar el modelo definiendo `$env:GEMINI_MODEL`; por defecto
+     usa `gemini-3.5-flash-lite`.)*
 
 3. Reinicie el backend si ya estaba en ejecución.
 4. En la app móvil, al abrir el modal de cierre (**Acta Digital**) en estado **Cortado** o
