@@ -6,7 +6,7 @@
     <!-- HTTP para la API local de la demostración. -->
     <application
         android:usesCleartextTraffic="true"
-        android:label="movil"
+        android:label="SIG Arquis"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

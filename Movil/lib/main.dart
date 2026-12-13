@@ -59,7 +59,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: appNavigatorKey,
-      title: 'GeoIT Operaciones',
+      title: 'SIG Arquis',
       debugShowCheckedModeBanner: false,
       // Habilita el arrastre fluido (smooth drag) con Mouse, Touch, Stylus y Trackpad en todas las plataformas
       scrollBehavior: const MaterialScrollBehavior().copyWith(
