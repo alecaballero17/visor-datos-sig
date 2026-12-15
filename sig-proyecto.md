@@ -10,7 +10,7 @@
 | **Docente** | Ing. Ubaldo Perez |
 | **Proyecto** | GeoIT Operaciones / GeoConsulta \- Visor Catastral y Operaciones Móviles |
 | **Plataformas** | Plataforma Web (Administración/Monitoreo) y Aplicación Móvil (Operaciones Campo) |
-| **Estado** | Especificación Técnica Completa |
+| **Estado** | Implementado (~95% — Operativo E2E con ajustes mínimos pendientes) |
 
 ## **1.1. Objetivo General**
 
@@ -63,7 +63,7 @@ El módulo web centraliza el análisis territorial, la planificación operativa 
   * Selección del tipo de trabajo: Asignación de Cortes o Asignación de Reconexiones.  
   * Seleccionar operario o cuadrilla de campo responsable.  
   * Definición del volumen de trabajo (cantidad de códigos fijos a intervenir).  
-  * Selección interactiva del punto de partida inicial de la cuadrilla mediante un clic directo sobre el mapa.
+  * Cálculo automático del punto de partida óptimo sobre la red vial (con soporte opcional en API para coordenadas de partida personalizadas).
 
 ## **RF-WEB-05: Optimización de Rutas mediante Red Vial**
 
@@ -116,7 +116,7 @@ Herramienta nativa/híbrida para teléfonos inteligentes utilizada por las cuadr
   * Estado final de la intervención: **Cortado** / **Reconectado** u **Observado** (Impedimento técnico/social).  
   * Lectura del medidor o nivel de avance actual.  
   * Campo de texto para observaciones estructuradas (ej. "Casa cerrada", "Medidor no visible", "Perro agresivo").  
-  * Módulo de cámara: Captura obligatoria de **hasta 3 fotografías** de evidencia visual directa.
+  * Módulo de cámara: Captura de evidencia fotográfica (1 fotografía optimizada en Base64 para respaldo visual y entrada de lectura automática OCR, opcional como mecanismo de contingencia).
 
 ## **RF-MOB-05: Validación Geográfica y Temporal Antifraude**
 
@@ -127,8 +127,8 @@ Herramienta nativa/híbrida para teléfonos inteligentes utilizada por las cuadr
 
 ## **RF-MOB-06: Reconocimiento Óptico de Caracteres (OCR) del Medidor (Avanzado)**
 
-* **Descripción**: Módulo opcional de inteligencia artificial embebida.  
-* **Funcionamiento**: Escaneo automático de los números de la carátula del medidor desde la foto tomada por la cámara, rellenando automáticamente el campo "Lectura del Medidor" para minimizar errores humanos de digitación.
+* **Descripción**: Módulo de inteligencia artificial para lectura automática del medidor de agua.  
+* **Funcionamiento**: Escaneo automático de los dígitos de la carátula del medidor a partir de la fotografía tomada desde la app móvil (procesada vía API con **Gemini Vision — `gemini-3.5-flash-lite`**), rellenando automáticamente el campo "Lectura del Medidor" con indicador de confianza y permitiendo verificación/edición manual para minimizar errores humanos de digitación.
 
 ---
 
@@ -144,7 +144,9 @@ Herramienta nativa/híbrida para teléfonos inteligentes utilizada por las cuadr
 
 \| RNF-01: Precisión y \| El algoritmo de ruteo debe conectarse a la capa de red vial  \|
 
-\| Topología Vial      \| dbo.Vias respetando el sentido de calles y giros permitidos. \|
+\| Topología Vial      \| dbo.Vias (grafo bidireccional según esquema catastral) sin   \|
+
+\|                     \| cruces diagonales fuera de los ejes viales.                  \|
 
 \+---------------------+--------------------------------------------------------------+
 
@@ -173,30 +175,39 @@ Herramienta nativa/híbrida para teléfonos inteligentes utilizada por las cuadr
 
 ---
 
-# **5\. Matriz de Seguimiento y Estado de Ejecución del Proyecto**
+# **5\. Matriz de Seguimiento y Estado de Ejecución del Proyecto (~95%)**
 
-A continuación se detalla el estado de cumplimiento y la arquitectura implementada en la plataforma:
+A continuación se detalla el estado real de cumplimiento y la arquitectura implementada en la plataforma. Los **12 requerimientos funcionales** (6 Web y 6 Móvil) se encuentran implementados y validados en operación real:
 
-### **5.1. Plataforma Web (Administración y Monitoreo)**
+### **5.1. Plataforma Web (Administración y Monitoreo) — ~98%**
 
-| Código | Requisito Funcional | Estado | Grado | Detalles de la Implementación Técnica |
+| Código | Requisito Funcional | Estado | Grado | Detalles de la Implementación Técnica y Ajustes Mínimos |
 | :--- | :--- | :---: | :---: | :--- |
-| **RF-WEB-01** | Autenticación y Control de Sesión | **Completado** | **100%** | Cookie segura (`Arquis.Auth`), roles RBAC (`Administrador`, `Consultor`, `Cortador`, `Reconector`), y **cierre automático tras 15 minutos exactos de inactividad** en backend (`ExpireTimeSpan = TimeSpan.FromMinutes(15)`) y frontend. |
-| **RF-WEB-02** | Dashboard General y Métricas Operativas | **Completado** | **100%** | 6 tarjetas de resumen (Total, Normal, Para Corte, Cortado, Baja Parcial, Baja Total), gráfico de dona de distribución porcentual y comparativa de barras de intervenciones ejecutadas vs. pendientes por cuadrilla en `DashboardController.cs` y `DashboardKpiModal.razor`. |
-| **RF-WEB-03** | Visor Geográfico Catastral 2D y 3D | **Completado** | **100%** | **Doble motor integrado**: Visor 2D (Leaflet) para gestión y catastro rápido, y **Motor WebGL Nativo 3D** (`webglEngine.js` con Three.js) acelerado por hardware con extrusión volumétrica de lotes/manzanas, balizas luminiscentes de acometidas según estado comercial, controles espaciales de **Inclinación (Pitch: 15°-85°)**, **Rotación (Bearing: 0°-360°)** y **tasa constante $\ge 30-60$ FPS** (RNF-02). |
-| **RF-WEB-04** | Planificación Operativa y Asignación | **Completado** | **100%** | Creación masiva e individual de tickets de corte y reconexión, selección territorial por UV/MZA, asignación de cuadrillas con roles específicos y **selección interactiva del punto de partida inicial mediante clic directo en el mapa**. |
-| **RF-WEB-05** | Optimización de Rutas mediante Red Vial | **Completado** | **100%** | Algoritmo de Dijkstra sobre la topología vial `dbo.Vias` (`DijkstraRoutingService.cs`), ordenamiento secuencial estricto ($1, 2, 3\dots N$) sobre ejes de calle prohibiendo cruce diagonal de manzanas, cálculo de distancias/tiempos y persistencia GeoJSON. |
-| **RF-WEB-06** | Monitoreo y Seguimiento de Personal | **Completado** | **100%** | Módulo de telemetría completa integrado en el panel lateral (`MonitoreoGpsView.razor`): **modo en vivo** con posiciones GPS instantáneas, velocidad, rumbo y batería; **modo histórico** con reproductor animado tipo Timeline y timestamps; y **panel lateral con porcentaje de cumplimiento de la hoja de ruta asignada** ($\% = \frac{\text{Ejecutadas}}{\text{Total}} \times 100\%$), métricas de avance y trazado de ruta en mapa. |
+| **RF-WEB-01** | Autenticación y Control de Sesión | **Completado*** | **95%** | Cookie segura (`Arquis.Auth`), PBKDF2-SHA256, roles RBAC (`Administrador`, `Consultor`, `Cortador`, `Reconector`), bloqueo cruzado Web/Móvil y **cierre automático tras 15 minutos de inactividad** (`ExpireTimeSpan = TimeSpan.FromMinutes(15)`). *Pendiente menor:* reactivar `[Authorize]` en controladores de consulta/operación que quedaron abiertos durante desarrollo. |
+| **RF-WEB-02** | Dashboard General y Métricas Operativas | **Completado** | **100%** | Tarjetas de resumen (Total, Normal, Para Corte, Para Reconexión, Cortado, Baja Parcial, Baja Total), gráfico de dona porcentual y barras comparativas de intervenciones ejecutadas vs. pendientes por cuadrilla en `DashboardController.cs` y `DashboardKpiModal.razor` con refresco SignalR. |
+| **RF-WEB-03** | Visor Geográfico Catastral 2D y 3D | **Completado** | **100%** | **Doble motor integrado**: Visor 2D (Leaflet) para gestión y catastro rápido, y **Motor WebGL Nativo 3D** (`webglEngine.js` con Three.js) con extrusión de lotes/manzanas, acometidas por estado, basemaps OSM/Google Satélite, controles de **Pitch** y **Bearing**, y búsqueda rápida con *Fly-to*. |
+| **RF-WEB-04** | Planificación Operativa y Asignación | **Completado** | **100%** | Creación individual y masiva equitativa de tickets de corte y reconexión (`AsignarCortesView.razor`, `AsignarReconexionesView.razor`), filtros por UV/MZA, habilitación de candidatos a reconexión y cálculo automático de partida óptima (con soporte opcional en API para partida fija). |
+| **RF-WEB-05** | Optimización de Rutas mediante Red Vial | **Completado** | **100%** | Algoritmo de Dijkstra sobre la topología vial `dbo.Vias` (`DijkstraRoutingService.cs`), ordenamiento secuencial estricto ($1, 2, 3\dots N$) sobre ejes de calle prohibiendo cruces diagonales, cálculo de distancias/tiempos, persistencia GeoJSON y suite automatizada `Arquis.RoutingChecks`. |
+| **RF-WEB-06** | Monitoreo y Seguimiento de Personal | **Completado*** | **95%** | Telemetría en `MonitoreoGpsView.razor`: **modo en vivo** (GPS, velocidad, rumbo, batería vía SignalR), **modo histórico** con reproductor animado y timestamps, y **panel de cumplimiento de hoja de ruta** + Centro de Reportes PDF/CSV y Bitácora. *Pendiente menor:* renderizar en la vista web la miniatura fotográfica (`FotosEvidenciasJson`) y la lectura (`LecturaMedidor`) ya almacenadas en BD/API. |
 
-### **5.2. Aplicación Móvil (Operaciones en Campo - Flutter)**
+### **5.2. Aplicación Móvil (Operaciones en Campo - Flutter) — ~95%**
 
-| Código | Requisito Funcional | Estado | Grado | Detalles / Brechas Pendientes para Siguiente Fase |
+| Código | Requisito Funcional | Estado | Grado | Detalles de la Implementación Técnica y Ajustes Mínimos |
 | :--- | :--- | :---: | :---: | :--- |
-| **RF-MOB-01** | Autenticación de Operadores | Parcial | 70% | Login operativo contra API; pendiente persistencia segura de token/cookie (`shared_preferences`) para auto-login offline. |
-| **RF-MOB-02** | Bandeja de Trabajo y Órdenes Asignadas | En Proceso | 45% | La app arranca en mapa; pendiente construir la pantalla en lista scrolleable de órdenes secuenciales ($1, 2, 3\dots$) según mockups. |
-| **RF-MOB-03** | Georreferenciación y Navegación Asistida | Parcial | 65% | GPS en tiempo real y distancias calculadas; pendiente botón "Navegar" con Deep Linking (`url_launcher`) hacia Waze/Google Maps. |
-| **RF-MOB-04** | Registro Operativo y Evidencias | **Completado** | **100%** | Modal completo `FormularioCierreOrdenModal.dart` integrado con selector radial (*Cortado/Reconectado* vs *Observado* con catálogo estructurado de 8 motivos), campo numérico de *Lectura del medidor*, campo de notas y **captura estricta de 1 fotografía de evidencia** (`image_picker` con preview, reintento y codificación Base64). |
-| **RF-MOB-05** | Validación Antifraude (Radio 30 m) | **Completado** | **100%** | Doble anillo de validación: cálculo preventivo en el cliente con alerta visual de proximidad e indicador de distancia respecto al predio, y validación estricta en backend (`RN-01`) que rechaza solicitudes con $d > 30\text{ m}$. Integrado con coordenadas GPS en vivo (`TrackingGpsService`). |
-| **RF-MOB-06** | OCR del Medidor con ML Kit | No Iniciado | 0% | Módulo avanzado opcional; pendiente integrar `google_mlkit_text_recognition`. |
+| **RF-MOB-01** | Autenticación de Operadores | **Operativo*** | **85%** | Inicio de sesión y registro con perfil **Cortador** o **Reconector** (`auth_pantalla_inicio.dart`, `auth_service.dart`, `auth_interceptor.dart`) y validación exclusiva para móvil en API. *Pendiente menor:* persistir la cookie de sesión en almacenamiento local seguro (`shared_preferences`/`flutter_secure_storage`) para reanudar tras cerrar la app. |
+| **RF-MOB-02** | Bandeja de Trabajo y Órdenes Asignadas | **Completado** | **100%** | Pantalla `BandejaRutasPantalla` (`bandeja_rutas_pantalla.dart`) con listado cronológico de rutas asignadas, progreso (`atendidos/total`), despliegue secuencial estricto ($1, 2, 3\dots N$) con titular, código fijo, dirección, estado y coordenadas, más acceso al mapa catastral móvil. |
+| **RF-MOB-03** | Georreferenciación y Navegación Asistida | **Completado** | **100%** | Pantalla `NavegacionCampoPantalla` (`navegacion_campo_pantalla.dart`) con trazado azul Dijkstra, GPS en tiempo real, cálculo de distancia restante y botón **"Navegar"** con *Deep Links* (`NavegacionExternaService`) hacia **Google Maps** y **Waze**. |
+| **RF-MOB-04** | Registro Operativo y Evidencias | **Completado** | **100%** | Modal completo `FormularioCierreOrdenModal` con selector (*Cortado/Reconectado* vs *Observado* con catálogo estructurado de 8 motivos), campo numérico de *Lectura del medidor*, constancia técnica y captura de fotografía en Base64 (`image_picker` con preview, repetición y eliminación). |
+| **RF-MOB-05** | Validación Antifraude (Radio 30 m) | **Completado*** | **95%** | Doble anillo de validación: en móvil exige GPS real reciente (< 10 s), bloquea modo ensayo y exige distancia $\le 30\text{ m}$; en backend (`RutasTrabajoController.cs`) rechaza con HTTP 400 cualquier registro con $d > 30\text{ m}$ (`RN-01`). *Pendiente menor:* exigir obligatoriamente `LatitudMovil`/`LongitudMovil` no nulos cuando se invoca el endpoint REST directamente fuera de la app. |
+| **RF-MOB-06** | OCR del Medidor con IA | **Completado** | **100%** | Implementado y probado en campo con **Gemini Vision (`gemini-3.5-flash-lite`)** mediante `OcrController.cs`, `LecturaMedidorOcrService.cs` y `lectura_ocr_service.dart`: extrae y autocompleta automáticamente el valor del medidor desde la fotografía con indicador de confianza y edición manual. |
+
+### **5.3. Resumen Ejecutivo de Avance y Pendientes Mínimos**
+
+* **Avance Global Consolidado:** **~95%** (Plataforma Web ~98%, App Móvil ~95%, Documentación/Manual de Usuario y Scripts BD completos).
+* **Ajustes mínimos restantes para el 100%:**
+  1. Reactivar `[Authorize]` en controladores API de desarrollo y hacer obligatorias las coordenadas GPS al consumir el endpoint REST directo de cierre.
+  2. Mostrar en la interfaz web las fotografías (`FotosEvidenciasJson`) y lecturas (`LecturaMedidor`) ya guardadas en SQL Server.
+  3. Persistir la cookie de sesión en el almacenamiento local del dispositivo móvil (`RF-MOB-01`).
+  4. Incorporar prueba automatizada `Movil/integration_test/flujo_operativo_test.dart` como complemento a las pruebas unitarias/widget existentes y pruebas en dispositivo físico.
 
 

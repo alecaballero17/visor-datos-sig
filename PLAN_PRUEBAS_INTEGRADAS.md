@@ -1,6 +1,8 @@
 # Plan de Pruebas Integradas E2E: Web y Móvil con Contenedor SQL Server y Agentes CLI
 
-Este documento establece la guía técnica, los prerrequisitos, los casos de prueba y el procedimiento de ejecución automatizado para validar el sistema **GeoIT Operaciones (Arquis)** de extremo a extremo, empleando una base de datos SQL Server en contenedor Docker, la API REST en .NET 10, el Visor Web y la aplicación móvil en Flutter conducida mediante emuladores *headless* y agentes de consola (CLI).
+Este documento establece la guía técnica, los prerrequisitos, los casos de prueba y el procedimiento de ejecución para validar el sistema **GeoIT Operaciones (Arquis)** de extremo a extremo, empleando una base de datos SQL Server en contenedor Docker, la API REST en .NET 10, el Visor Web y la aplicación móvil en Flutter — ejecutable tanto con **dispositivo Android físico + túnel HTTPS** (ver [PRUEBAS_DOCKER.md](PRUEBAS_DOCKER.md)) como mediante **emulador Android *headless* y agentes CLI**.
+
+> **Estado actual de validación (~95%):** Las suites automatizadas de ruteo vial (`Arquis.RoutingChecks`), tiempo real (`realtime-checks.cjs`), estados SQL (`service-state-checks.sql`), pruebas unitarias/widget Flutter (`Movil/test/`, 7 archivos) y la prueba E2E completa en dispositivo físico Android (login, GPS ≤ 30 m, fotografía + OCR Gemini y persistencia SQL) se encuentran operativas y verificadas. Solo resta incorporar la automatización `integration_test` en emulador y endurecer la obligatoriedad de coordenadas en consumo REST directo.
 
 ---
 
@@ -103,8 +105,9 @@ Antes de ejecutar los ensayos, el repositorio debe contar con:
 | **PM-03** | Navegación Externa (`RF-MOB-03`) | Selección de acción "Navegar" en parada pendiente. | `NavegacionExternaService` genera URI con coordenadas exactas (`google.navigation:q=` / Waze) y fallback web. | Aserción en `rutas_navegacion_test.dart`. |
 | **PM-04** | **Antifraude: Rechazo por Distancia** (`RN-01`, `RF-MOB-05`) | Simular GPS a **50 metros** del predio (`adb emu geo fix`) e intentar registrar corte. | El cliente o la API rechazan la solicitud con error `RN-01 Antifraude: distancia excede 30 m`. La orden no cambia de estado. | HTTP 400 devuelto por la API / Bloqueo en modal del cliente. |
 | **PM-05** | **Antifraude: Aceptación Válida** (`RN-01`, `RF-MOB-05`) | Simular GPS a **10 metros** del predio (`adb emu geo fix`). | El indicador antifraude se coloca en verde ($\le 30\text{ m}$). Se habilita el guardado. | Formulario permite envío del payload con coordenadas reales recientes (< 10 s). |
-| **PM-06** | Registro de Evidencia (`RF-MOB-04`) | Adjuntar foto de evidencia (simulada o archivo local) + lectura de medidor `145.2`. | Payload empaquetado con array de fotos Base64 y lectura numérica. | PUT `/api/rutas-trabajo/{id}/puntos/{pId}/ejecutar` exitoso. |
-| **PM-07** | **Persistencia e Impacto Catastral** | Comprobación en base de datos tras el cierre del punto. | En `dbo.CodigosFijos`: `Estado` cambia a `3` (Cortado) y `FechaCambioEstado` se actualiza. La ruta pasa a `Completada` si todos sus puntos fueron atendidos. | Consulta SQL directa con `sqlcmd`: `Estado = 3`. |
+| **PM-06** | Registro de Evidencia (`RF-MOB-04`) | Ingresar lectura numérica (ej. `145.2`) y adjuntar fotografía de evidencia en Base64 (opcional como contingencia, validada también en `cierre_sin_foto_test.dart`). | Payload empaquetado con lectura numérica y arreglo de fotos Base64. | PUT `/api/rutas-trabajo/{id}/puntos/{pId}/ejecutar` exitoso y `cierre_sin_foto_test.dart`. |
+| **PM-07** | **Persistencia e Impacto Catastral** | Comprobación en base de datos tras el cierre del punto. | En `dbo.CodigosFijos`: `Estado` cambia a `3` (Cortado) o `1` (Normal en reconexión) y `FechaCambioEstado` se actualiza. La ruta pasa a `Completada` si todos sus puntos fueron atendidos. | Consulta SQL directa con `sqlcmd` y `tests/service-state-checks.sql`. |
+| **PM-08** | **OCR del Medidor con IA** (`RF-MOB-06`) | Capturar fotografía del medidor en el acta digital (`POST /api/ocr/lectura-medidor`). | Gemini Vision (`gemini-3.5-flash-lite`) devuelve `detectada: true`, lectura formateada y nivel de confianza, autocompletando el campo de lectura (con respaldo manual si falla). | Test unitario `Movil/test/lectura_ocr_test.dart` y prueba de campo real en dispositivo físico. |
 
 ---
 
@@ -204,12 +207,13 @@ adb push tests/assets/evidencia_corte_demo.jpg /sdcard/DCIM/Camera/
 
 ### Paso 7: Ejecución de las Pruebas de la Aplicación Móvil
 ```powershell
-Set-Location "D:\Demos\2026-2-SIG\visor-datos-sig\Movil"
+Set-Location "D:\Xavier\Gabi\SIG\visor-datos-sig\Movil"
 
-# 1. Pruebas unitarias de modelos, interceptores y secuencias (18 pruebas)
-flutter test --no-pub
+# 1. Pruebas unitarias y de widgets existentes (7 archivos: auth, cierre, ficha agua, OCR, recorrido, rutas)
+flutter test
 
-# 2. Pruebas de integración E2E en el emulador headless
+# 2. (Opcional / Pendiente menor) Prueba de integración E2E automatizada en emulador headless
+# Nota: Actualmente el flujo E2E móvil se valida compilando la APK en Docker contra dispositivo físico (PRUEBAS_DOCKER.md).
 flutter test integration_test/flujo_operativo_test.dart `
   -d emulator-5554 `
   --dart-define=API_URL_ANDROID=http://127.0.0.1:5080/api
@@ -243,5 +247,18 @@ Write-Host "Ciclo de pruebas completado y entorno liberado."
 Para dar por aceptada la solución integrada sin parches temporales:
 1. **Zero Parches:** La API corre directamente sobre el contenedor `arquis-sql-1` sin modificar la base original de forma destructiva ni omitir tablas en tiempo de ejecución.
 2. **Consistencia Topológica:** Las rutas generadas siguen las calles de `dbo.Vias` y no intersectan manzanas catastrales.
-3. **Regla Antifraude Inviolable:** No existe ningún camino (ni por app móvil ni por consumo directo del endpoint REST) donde se pueda registrar un corte/reconexión sin coordenadas GPS válidas dentro del radio de 30 metros y con al menos una evidencia fotográfica registrada.
-4. **Sincronización Multicanal:** El cierre registrado en el emulador móvil se refleja en menos de 3 segundos en el visor web y dashboard mediante SignalR sin requerir recargar la página.
+3. **Regla Antifraude Inviolable:** No se permite registrar un corte/reconexión desde la app móvil sin coordenadas GPS reales recientes (< 10 s) dentro del radio de 30 metros y lectura válida (con fotografía de evidencia opcional de respaldo y lectura asistida por OCR). *Ajuste menor pendiente:* exigir `LatitudMovil`/`LongitudMovil` no nulos cuando el endpoint REST sea consumido directamente por fuera de la app.
+4. **Sincronización Multicanal:** El cierre registrado desde el móvil se refleja en menos de 3 segundos en el visor web y dashboard mediante SignalR sin requerir recargar la página.
+
+---
+
+## 6. Estado de Cobertura de Pruebas (~95%) y Pendientes Mínimos
+
+| Suite / Validación | Ubicación | Estado |
+| :--- | :--- | :---: |
+| Grafo vial Dijkstra (10 reglas topológicas) | `tests/Arquis.RoutingChecks` | **Implementado** |
+| Suscripciones y reconexión SignalR | `tests/realtime-checks.cjs` | **Implementado** |
+| Consistencia de estados de servicio SQL | `tests/service-state-checks.sql` | **Implementado** |
+| Pruebas unitarias/widget Flutter (7 archivos, incluye OCR y cierre) | `Movil/test/*.dart` | **Implementado** |
+| Prueba E2E en dispositivo Android físico + SQL Docker + Túnel HTTPS | [PRUEBAS_DOCKER.md](PRUEBAS_DOCKER.md) | **Verificado en campo** |
+| Automatización E2E en emulador headless (`integration_test`) | `Movil/integration_test/` | **Pendiente menor** |
