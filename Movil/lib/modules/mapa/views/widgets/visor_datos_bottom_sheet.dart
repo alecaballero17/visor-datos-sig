@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/network/api_provider.dart';
+import '../../../agua_potable/models/agua_potable_model.dart';
 import '../../services/navegacion_externa_service.dart';
 
 class VisorDatosBottomSheet extends StatefulWidget {
@@ -32,7 +33,33 @@ class VisorDatosBottomSheet extends StatefulWidget {
 class _VisorDatosBottomSheetState extends State<VisorDatosBottomSheet> {
   final ApiProvider _api = ApiProvider();
   bool _cargandoFicha = false;
-  Map<String, dynamic>? _fichaAgua;
+  bool _cambiandoEstado = false;
+  FichaAgua? _fichaAgua;
+
+  Future<void> _cambiarEstadoDirecto(int idCodigo, int nuevoEstado) async {
+    if (_cambiandoEstado) return;
+    setState(() => _cambiandoEstado = true);
+    try {
+      await _api.put(
+        '/rutas-trabajo/codigos/$idCodigo/estado',
+        data: {'estado': nuevoEstado},
+      );
+      await _cargarFichaCompleta();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Estado del suministro actualizado en la base de datos.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo cambiar el estado: ${e.toString().replaceAll("Exception: ", "")}')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _cambiandoEstado = false);
+    }
+  }
 
   @override
   void initState() {
@@ -40,23 +67,39 @@ class _VisorDatosBottomSheetState extends State<VisorDatosBottomSheet> {
     _cargarFichaCompleta();
   }
 
+  dynamic _leerProp(Map<String, dynamic> props, List<String> claves) {
+    for (final k in claves) {
+      if (props.containsKey(k) && props[k] != null) return props[k];
+      final target = k.toLowerCase();
+      for (final entry in props.entries) {
+        if (entry.key.toLowerCase() == target && entry.value != null) {
+          return entry.value;
+        }
+      }
+    }
+    return null;
+  }
+
   Future<void> _cargarFichaCompleta() async {
+    final props = (widget.feature['properties'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
     final layer = (widget.feature['layer'] ?? widget.feature['capa'] ?? '').toString().toLowerCase();
-    final id = widget.feature['id'] ?? widget.feature['properties']?['IdCodigo'] ?? widget.feature['properties']?['IdLote'];
+    final idCodigoProp = _leerProp(props, ['idCodigo']);
+    final idLoteProp = _leerProp(props, ['idLote']);
+    final id = widget.feature['id'] ?? idCodigoProp ?? idLoteProp;
 
     if (id == null) return;
 
     setState(() => _cargandoFicha = true);
     try {
-      if (layer == 'codigosfijos' || widget.feature['properties']?['IdCodigo'] != null) {
+      if (layer == 'codigosfijos' || idCodigoProp != null) {
         final res = await _api.get('/agua-potable/codigos/$id');
-        if (res is Map<String, dynamic> && mounted) {
-          setState(() => _fichaAgua = res);
+        if (res is Map && mounted) {
+          setState(() => _fichaAgua = FichaAgua.fromJson(Map<String, dynamic>.from(res)));
         }
-      } else if (layer == 'lotes' || widget.feature['properties']?['IdLote'] != null) {
+      } else if (layer == 'lotes' || idLoteProp != null) {
         final res = await _api.get('/agua-potable/lotes/$id');
-        if (res is Map<String, dynamic> && mounted) {
-          setState(() => _fichaAgua = res);
+        if (res is Map && mounted) {
+          setState(() => _fichaAgua = FichaAgua.fromJson(Map<String, dynamic>.from(res)));
         }
       }
     } catch (_) {
@@ -68,22 +111,46 @@ class _VisorDatosBottomSheetState extends State<VisorDatosBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final props = widget.feature['properties'] as Map<String, dynamic>? ?? {};
+    final props = (widget.feature['properties'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
     final layer = (widget.feature['layer'] ?? widget.feature['capa'] ?? 'Predio').toString().toLowerCase();
     
-    // Extracción de datos normalizada
-    final rawTitular = _fichaAgua?['nombreRegistrado'] ?? props['Titular'] ?? props['Dueno'] ?? props['Nombre'];
-    final titular = (rawTitular != null && rawTitular.toString().trim().isNotEmpty && rawTitular != 'Sin titular vinculado')
-        ? rawTitular.toString()
-        : 'Sin titular registrado';
-    final codigoFijo = _fichaAgua?['codigoFijo'] ?? props['CodFijo'] ?? props['CodF_SIG'] ?? props['CodigoSuministro'] ?? 'S/N';
-    final codigoSig = _fichaAgua?['codigoSig'] ?? props['CodF_SIG'] ?? '';
-    final uv = _fichaAgua?['uv'] ?? props['UV'] ?? props['uv'] ?? 'S/N';
-    final mza = _fichaAgua?['manzana'] ?? props['MZA'] ?? props['mza'] ?? 'S/N';
-    final nroLote = _fichaAgua?['numeroLote'] ?? props['NroLote'] ?? props['nroLote'] ?? props['Lote'] ?? 'S/N';
-    
-    final tieneAgua = _fichaAgua?['tieneAgua'] ?? props['TieneAgua'] == true || props['Estado'] == 1;
-    final estadoTexto = tieneAgua ? 'Servicio Activo' : 'Corte / Suspendido';
+    // Datos de la API (FichaAgua: los del medidor vienen en registros[]); si no llego, las
+    // propiedades de la capa (GeoDataService envia nombre/titular/dueno en camelCase o PascalCase).
+    final registro = _fichaAgua?.principal;
+    String? deProps(List<String> claves) {
+      final raw = _leerProp(props, claves);
+      if (raw == null) return null;
+      final v = raw.toString().trim();
+      if (v.isNotEmpty && v != 'Sin titular vinculado' && v.toLowerCase() != 'sin nombre') {
+        return v;
+      }
+      return null;
+    }
+
+    final titular = _fichaAgua?.titularResumen ??
+        deProps(['Titular', 'Dueno', 'Nombre', 'nombreRegistrado']) ??
+        'Sin titular registrado';
+    final codigoFijo = registro?.codigoFijo ?? deProps(['CodFijo', 'CodF_SIG', 'CodigoSuministro']) ?? 'S/N';
+    final codigoSig = registro?.codigoSig ?? deProps(['CodF_SIG', 'CodigoSig']) ?? '';
+    final uv = registro?.uv ?? deProps(['UV', 'uv']) ?? 'S/N';
+    final mza = registro?.manzana ?? deProps(['MZA', 'manzana', 'mza']) ?? 'S/N';
+    final nroLote = registro?.numeroLote ?? deProps(['NroLote', 'nroLote', 'numeroLote', 'Lote']) ?? 'S/N';
+
+    final tieneAguaProp = _leerProp(props, ['TieneAgua']);
+    final estadoProp = _leerProp(props, ['Estado']);
+    final idCodigoActual = registro?.idCodigo ?? (_leerProp(props, ['IdCodigo', 'idCodigo']) as num?)?.toInt();
+    final estadoActualNum = registro?.estadoServicio ?? (estadoProp is num ? estadoProp.toInt() : int.tryParse(estadoProp?.toString() ?? ''));
+    final bool tieneAgua = estadoActualNum != null
+        ? (estadoActualNum == 1 || estadoActualNum == 2)
+        : (_fichaAgua?.tieneAgua ?? (tieneAguaProp == true));
+    final String estadoTexto;
+    if (estadoActualNum != null && RegistroAgua.nombresEstado.containsKey(estadoActualNum)) {
+      estadoTexto = RegistroAgua.nombresEstado[estadoActualNum]!;
+    } else if (registro != null && registro.estadoVerificado && registro.estadoServicio != null) {
+      estadoTexto = registro.estadoTexto;
+    } else {
+      estadoTexto = tieneAgua ? 'Con agua potable' : 'Sin conexión de agua';
+    }
 
     double? lat, lng;
     final geom = widget.feature['geometry'] as Map<String, dynamic>?;
@@ -94,8 +161,8 @@ class _VisorDatosBottomSheetState extends State<VisorDatosBottomSheet> {
         lat = (c[1] as num).toDouble();
       }
     }
-    lat ??= (_fichaAgua?['latitud'] ?? props['Latitud'] ?? props['AguaLatitud'] as num?)?.toDouble();
-    lng ??= (_fichaAgua?['longitud'] ?? props['Longitud'] ?? props['AguaLongitud'] as num?)?.toDouble();
+    lat ??= registro?.latitud ?? (_leerProp(props, ['Latitud', 'AguaLatitud']) as num?)?.toDouble();
+    lng ??= registro?.longitud ?? (_leerProp(props, ['Longitud', 'AguaLongitud']) as num?)?.toDouble();
 
     return Container(
       constraints: BoxConstraints(
@@ -300,7 +367,63 @@ class _VisorDatosBottomSheetState extends State<VisorDatosBottomSheet> {
                     const SizedBox(height: 12),
 
                     _buildInfoRow('Estado del Agua', estadoTexto, isHighlighted: true, highlightColor: tieneAgua ? const Color(0xFF137333) : const Color(0xFFC5221F)),
-                    _buildInfoRow('Criterio Técnico', tieneAgua ? 'Conexión activa a la red' : 'Sin servicio registrado'),
+                    _buildInfoRow('Criterio Técnico', tieneAgua ? 'Conexión activa a la red' : 'Servicio cortado o en reconexión'),
+
+                    if (idCodigoActual != null && idCodigoActual > 0) ...[
+                      const SizedBox(height: 16),
+                      const Text(
+                        'ACCIONES OPERATIVAS (CAMBIAR ESTADO EN BD)',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.8,
+                          color: Color(0xFF5F6368),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFD93025),
+                              foregroundColor: Colors.white,
+                            ),
+                            onPressed: _cambiandoEstado
+                                ? null
+                                : () => _cambiarEstadoDirecto(idCodigoActual, 3),
+                            icon: const Icon(Icons.content_cut, size: 16),
+                            label: const Text('Cortar Servicio'),
+                          ),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF137333),
+                              foregroundColor: Colors.white,
+                            ),
+                            onPressed: _cambiandoEstado
+                                ? null
+                                : () => _cambiarEstadoDirecto(idCodigoActual, 1),
+                            icon: const Icon(Icons.water_drop, size: 16),
+                            label: const Text('Reconectar (Normal)'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _cambiandoEstado
+                                ? null
+                                : () => _cambiarEstadoDirecto(idCodigoActual, 2),
+                            icon: const Icon(Icons.warning_amber, size: 16),
+                            label: const Text('Marcar Para Corte'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _cambiandoEstado
+                                ? null
+                                : () => _cambiarEstadoDirecto(idCodigoActual, 0),
+                            icon: const Icon(Icons.autorenew, size: 16),
+                            label: const Text('Para Reconexión'),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),

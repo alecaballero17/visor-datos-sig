@@ -5,16 +5,40 @@ without requiring manual SQL generation, SSMS copy-pasting, or external scripts.
 """
 import subprocess
 import tempfile
+import shutil
+import sys
 import os
 import re
+from pathlib import Path
 from typing import Tuple, Optional, Any, Dict, List
 from sig_vector_studio.core.models import Feature
 from sig_vector_studio.core.geometry import to_wkt
 
 # SQL Server Configuration
-DEFAULT_SERVER = r".\SQLSERVER"
+DEFAULT_SERVER = r"(localdb)\MSSQLLocalDB"
 DEFAULT_DB = "VisorDatosSIG"
-FALLBACK_SERVERS = [r".\SQLSERVER", r"(localdb)\MSSQLLocalDB", "localhost"]
+FALLBACK_SERVERS = [r"(localdb)\MSSQLLocalDB", r".\SQLSERVER", "localhost"]
+
+
+def _resolve_sqlcmd() -> str:
+    venv_exe = Path(sys.executable).resolve().parent / "sqlcmd.exe"
+    if venv_exe.exists():
+        return str(venv_exe)
+    repo_venv = Path(__file__).resolve().parents[2] / ".venv" / "Scripts" / "sqlcmd.exe"
+    if repo_venv.exists():
+        return str(repo_venv)
+    found = shutil.which("sqlcmd")
+    if found:
+        return found
+    for candidate in (
+        r"C:\Program Files\SqlCmd\sqlcmd.exe",
+        r"C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\180\Tools\Binn\SQLCMD.EXE",
+        r"C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn\SQLCMD.EXE",
+        r"C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\130\Tools\Binn\SQLCMD.EXE",
+    ):
+        if Path(candidate).exists():
+            return candidate
+    return "sqlcmd"
 
 TABLE_CONFIG = {
     "manzanas": {
@@ -115,22 +139,27 @@ class DatabaseSyncService:
         if self._active_server:
             return self._active_server
 
+        sqlcmd_bin = _resolve_sqlcmd()
+        seen = []
         for srv in [self.server] + FALLBACK_SERVERS:
+            if srv in seen:
+                continue
+            seen.append(srv)
             try:
-                cmd = ["sqlcmd", "-S", srv, "-C", "-d", self.database, "-Q", "SELECT 1", "-t", "3"]
+                cmd = [sqlcmd_bin, "-S", srv, "-C", "-d", self.database, "-Q", "SELECT 1", "-t", "3"]
                 res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
                 if res.returncode == 0:
                     self._active_server = srv
                     return srv
             except Exception:
                 pass
-        self._active_server = self.server
-        return self._active_server
+        return self.server
 
     def test_connection(self) -> Tuple[bool, str]:
         srv = self.get_active_server()
+        sqlcmd_bin = _resolve_sqlcmd()
         try:
-            cmd = ["sqlcmd", "-S", srv, "-C", "-d", self.database, "-Q", "SELECT DB_NAME(), COUNT(*) FROM dbo.Manzanas;", "-t", "5"]
+            cmd = [sqlcmd_bin, "-S", srv, "-C", "-d", self.database, "-Q", "SELECT DB_NAME(), COUNT(*) FROM dbo.Manzanas;", "-t", "5"]
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
             if res.returncode == 0:
                 return True, f"Conexión exitosa a SQL Server ({srv} -> {self.database})"
@@ -141,6 +170,7 @@ class DatabaseSyncService:
     def execute_sql(self, sql_content: str) -> Tuple[bool, str]:
         """Ejecuta un script SQL directamente en SQL Server mediante sqlcmd con las opciones de índice espacial."""
         srv = self.get_active_server()
+        sqlcmd_bin = _resolve_sqlcmd()
         
         with tempfile.NamedTemporaryFile("w", suffix=".sql", encoding="utf-8", delete=False) as tmp:
             tmp_path = tmp.name
@@ -154,7 +184,7 @@ class DatabaseSyncService:
 
         try:
             cmd = [
-                "sqlcmd",
+                sqlcmd_bin,
                 "-S", srv,
                 "-C",
                 "-d", self.database,
@@ -543,12 +573,13 @@ class DatabaseSyncService:
         """
         from sig_vector_studio.core.geometry import from_wkt
         srv = self.get_active_server()
+        sqlcmd_bin = _resolve_sqlcmd()
         stats = {"manzanas": 0, "vias": 0, "lotes": 0, "codigosfijos": 0}
 
         # 1. Manzanas
         try:
             cmd_mza = [
-                "sqlcmd", "-S", srv, "-C", "-d", self.database, "-y", "0",
+                sqlcmd_bin, "-S", srv, "-C", "-d", self.database, "-y", "0",
                 "-Q", f"SET NOCOUNT ON; SELECT TOP {max_per_layer} IdManzana, ISNULL(UV_MZA,''), ISNULL(UV,''), ISNULL(MZA,''), ISNULL(IdOrigen,0), Geom.STAsText() FROM dbo.Manzanas WHERE Geom IS NOT NULL ORDER BY IdManzana ASC;",
                 "-s", "\t"
             ]
@@ -582,7 +613,7 @@ class DatabaseSyncService:
         # 2. Vías
         try:
             cmd_via = [
-                "sqlcmd", "-S", srv, "-C", "-d", self.database, "-y", "0",
+                sqlcmd_bin, "-S", srv, "-C", "-d", self.database, "-y", "0",
                 "-Q", f"SET NOCOUNT ON; SELECT TOP {max_per_layer} IdVia, ISNULL(OBJECTID,0), ISNULL(Nombre,''), ISNULL(TipoVia,''), ISNULL(OSMID,''), Geom.STAsText() FROM dbo.Vias WHERE Geom IS NOT NULL ORDER BY IdVia ASC;",
                 "-s", "\t"
             ]
@@ -616,7 +647,7 @@ class DatabaseSyncService:
         # 3. Lotes
         try:
             cmd_lote = [
-                "sqlcmd", "-S", srv, "-C", "-d", self.database, "-y", "0",
+                sqlcmd_bin, "-S", srv, "-C", "-d", self.database, "-y", "0",
                 "-Q", f"SET NOCOUNT ON; SELECT TOP {max_per_layer} IdLote, ISNULL(IdOrigen,0), ISNULL(NroLote,''), ISNULL(IdManzana,0), Geom.STAsText() FROM dbo.Lotes WHERE Geom IS NOT NULL ORDER BY IdLote DESC;",
                 "-s", "\t"
             ]
@@ -649,7 +680,7 @@ class DatabaseSyncService:
         # 4. Códigos Fijos
         try:
             cmd_cf = [
-                "sqlcmd", "-S", srv, "-C", "-d", self.database, "-y", "0",
+                sqlcmd_bin, "-S", srv, "-C", "-d", self.database, "-y", "0",
                 "-Q", f"SET NOCOUNT ON; SELECT TOP {max_per_layer} IdCodigo, ISNULL(CodF_SQL,0), ISNULL(CodF_SIG,''), ISNULL(CodFijo,0), ISNULL(Nombre,''), ISNULL(Estado,1), ISNULL(IdLote,0), ISNULL(Longitud,0.0), ISNULL(Latitud,0.0), Geom.STAsText() FROM dbo.CodigosFijos WHERE Geom IS NOT NULL ORDER BY IdCodigo DESC;",
                 "-s", "\t"
             ]

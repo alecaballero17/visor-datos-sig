@@ -7,11 +7,18 @@ import 'modules/auth/views/screens/flujo_principal/auth_pantalla_inicio.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+<<<<<<< HEAD
   for (final file in [".env.production", ".env", ".env.example"]) {
     try {
       await dotenv.load(fileName: file);
       break;
     } catch (_) {}
+=======
+  try {
+    await dotenv.load(fileName: ".env");
+  } catch (_) {
+    await dotenv.load(fileName: ".env.example");
+>>>>>>> 2c528f6a725b91e9f5b270fc56db9b576485a14d
   }
   TrackingGpsService();
   SesionUsuario.actual.addListener(() {
@@ -60,7 +67,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: appNavigatorKey,
-      title: 'GeoIT Operaciones',
+      title: 'SIG Arquis',
       debugShowCheckedModeBanner: false,
       // Habilita el arrastre fluido (smooth drag) con Mouse, Touch, Stylus y Trackpad en todas las plataformas
       scrollBehavior: const MaterialScrollBehavior().copyWith(

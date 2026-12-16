@@ -19,6 +19,8 @@ public sealed class AuthController(AuthService authService) : ControllerBase
     {
         if (request.Nombre.Trim().Length < 2) return BadRequest(new { mensaje="Ingrese su nombre." });
         try { await authService.RegisterAsync(request, ct); }
+        catch (ArgumentException ex) { return BadRequest(new { mensaje = ex.Message }); }
+        catch (InvalidOperationException ex) { return Conflict(new { mensaje = ex.Message }); }
         catch (SqlException ex) when (ex.Number is 2601 or 2627 or 50002)
         { return Conflict(new { mensaje="Ese email ya está registrado." }); }
         return StatusCode(201, new { mensaje="Cuenta creada. Ingrese con su email y contraseña." });
@@ -46,7 +48,8 @@ public sealed class AuthController(AuthService authService) : ControllerBase
             r.Equals("Cortador", StringComparison.OrdinalIgnoreCase) ||
             r.Equals("Lecturador", StringComparison.OrdinalIgnoreCase) ||
             r.Equals("Reconector", StringComparison.OrdinalIgnoreCase) ||
-            r.Equals("Reconexion", StringComparison.OrdinalIgnoreCase));
+            r.Equals("Reconexion", StringComparison.OrdinalIgnoreCase) ||
+            r.Equals("Reponedor", StringComparison.OrdinalIgnoreCase));
 
         bool esAdmin = session.Roles.Any(r => r.Equals("Administrador", StringComparison.OrdinalIgnoreCase));
 

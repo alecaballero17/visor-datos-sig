@@ -8,7 +8,6 @@
 *.log
 .DS_Store
 .setup/
-03_DatosPrueba/DatosSIG_Reproj/
 .env
 .env.*
 !.env.example
@@ -23,8 +22,9 @@
 __pycache__/
 *.pyc
 TestResults/
-artifacts/
-
+artifacts/*
+!artifacts/*.sql
+/.venv/
 # Flutter/Dart/Pub related
 **/doc/api/
 **/ios/Flutter/.last_build_id

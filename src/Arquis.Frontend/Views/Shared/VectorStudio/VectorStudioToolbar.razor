@@ -1,0 +1,257 @@
+<div class="vs-floating-wrapper">
+    @if (!IsExpanded)
+    {
+        <button type="button" class="vs-collapsed-pill" @onclick="() => ToggleExpanded(true)" title="Abrir barra de herramientas SIG Vector Studio">
+            <i class="bi bi-vector-pen text-info"></i>
+            <span>Vector Studio</span>
+        </button>
+    }
+    else
+    {
+        <div class="vs-toolbar-dock anim-fade-in" role="toolbar" aria-label="Herramientas SIG Vector Studio">
+            <div class="vs-dock-brand">
+                <i class="bi bi-vector-pen text-info"></i>
+                <span class="d-none d-xl-inline">Vector Studio</span>
+            </div>
+
+            <div class="vs-divider"></div>
+
+            <!-- Modo Exploración -->
+            <button type="button" class="vs-tool-btn @(ActiveMode == "navigate" ? "active" : "")"
+                    @onclick='() => SetMode("navigate")' title="Explorar y seleccionar vectores en el mapa">
+                <i class="bi bi-cursor-fill" style="color:#38bdf8;"></i>
+                <span>Seleccionar</span>
+            </button>
+
+            <!-- Herramientas de Trazo Directo -->
+            <button type="button" class="vs-tool-btn @(ActiveMode == "draw_manzana" ? "active" : "")"
+                    @onclick='() => SetMode("draw_manzana")' title="Dibujar nueva Manzana urbana (Polígono)">
+                <i class="bi bi-bounding-box" style="color:#ef4444;"></i>
+                <span>Manzana</span>
+            </button>
+
+            <button type="button" class="vs-tool-btn @(ActiveMode == "draw_lote" ? "active" : "")"
+                    @onclick='() => SetMode("draw_lote")' title="Dibujar nuevo Lote / Predio (Polígono)">
+                <i class="bi bi-pentagon" style="color:#38bdf8;"></i>
+                <span>Lote</span>
+            </button>
+
+            <button type="button" class="vs-tool-btn @(ActiveMode == "draw_point" ? "active" : "")"
+                    @onclick='() => SetMode("draw_point")' title="Registrar nuevo Suministro / Código Fijo (Clic en mapa)">
+                <i class="bi bi-house-add-fill" style="color:#f59e0b;"></i>
+                <span>Suministro</span>
+            </button>
+
+            <button type="button" class="vs-tool-btn @(ActiveMode == "draw_via" ? "active" : "")"
+                    @onclick='() => SetMode("draw_via")' title="Trazar nueva Vía / Calle para red Dijkstra (Línea)">
+                <i class="bi bi-signpost-split-fill" style="color:#a855f7;"></i>
+                <span>Vía</span>
+            </button>
+
+            <div class="vs-divider"></div>
+
+            <!-- Edición de Geometría y Subdivisión -->
+            <button type="button" class="vs-tool-btn @(ActiveMode == "edit_vertices" ? "active" : "")"
+                    @onclick='() => SetMode("edit_vertices")' title="Arrastrar vértices o mover el vector seleccionado">
+                <i class="bi bi-arrows-move" style="color:#10b981;"></i>
+                <span>Vértices</span>
+            </button>
+
+            @if (HasSelectedManzana)
+            {
+                <button type="button" class="vs-tool-btn vs-highlight-btn"
+                        @onclick="OnSubdivideSelectedManzana" title="Auto-subdividir la Manzana seleccionada en lotes y conexiones de agua">
+                    <i class="bi bi-grid-3x3-gap-fill" style="color:#38bdf8;"></i>
+                    <span>Subdividir</span>
+                </button>
+            }
+
+            @if (HasSelection)
+            {
+                <button type="button" class="vs-tool-btn"
+                        @onclick="OnEditSelectedAttributes" title="Editar atributos del vector seleccionado en el Panel">
+                    <i class="bi bi-sliders2" style="color:#fbbf24;"></i>
+                    <span>Atributos</span>
+                </button>
+
+                <button type="button" class="vs-tool-btn"
+                        @onclick="OnDeleteSelected" title="Eliminar de la base de datos el vector seleccionado">
+                    <i class="bi bi-trash3-fill" style="color:#ef4444;"></i>
+                </button>
+            }
+
+            <button type="button" class="vs-tool-btn @(ActiveMode == "delete_box" ? "active-danger" : "")"
+                    @onclick='() => SetMode("delete_box")' title="Arrastrar un recuadro para eliminar vectores generados en esa zona">
+                <i class="bi bi-eraser-fill" style="color:#f43f5e;"></i>
+                <span class="d-none d-xxl-inline">Borrar Área</span>
+            </button>
+
+            @if (CanUndo)
+            {
+                <button type="button" class="vs-tool-btn"
+                        @onclick="OnUndoLastCreated" title="Deshacer el último vector creado en esta sesión">
+                    <i class="bi bi-arrow-counterclockwise" style="color:#38bdf8;"></i>
+                </button>
+            }
+
+            <div class="vs-divider"></div>
+
+            <!-- Selector de Mapa Base tipo SIG Vector Studio -->
+            <select class="vs-basemap-select" value="@CurrentBasemap" @onchange="HandleBasemapChange" title="Cambiar mapa base satelital o cartográfico">
+                <option value="osm">🗺️ OSM</option>
+                <option value="esri">🛰️ Esri Sat</option>
+                <option value="satellite">🌎 Google Sat</option>
+                <option value="dark">🌃 Dark Slate</option>
+            </select>
+
+            <button type="button" class="vs-tool-btn"
+                    @onclick="OnOpenStudioPanel" title="Abrir formularios completos de registro SIG y exportación SQL">
+                <i class="bi bi-box-arrow-up-right" style="color:#38bdf8;"></i>
+                <span>Formularios</span>
+            </button>
+
+            <button type="button" class="vs-tool-btn"
+                    @onclick="OnExportSql" title="Descargar script .SQL idempotente para producción">
+                <i class="bi bi-database-down" style="color:#10b981;"></i>
+                <span class="d-none d-xl-inline">.SQL</span>
+            </button>
+
+            <button type="button" class="vs-close-btn" @onclick="() => ToggleExpanded(false)" title="Minimizar barra Vector Studio">
+                <i class="bi bi-chevron-left"></i>
+            </button>
+        </div>
+    }
+
+    @if (IsDrawingPolyOrLine)
+    {
+        <div class="vs-drawing-hud anim-fade-in">
+            <span class="badge bg-info text-dark">
+                @GetModeBadgeText() · Vértices: @VertexCount
+            </span>
+            <span class="small text-light d-none d-md-inline">
+                Clic en el mapa para marcar puntos · Doble clic o Enter para guardar
+            </span>
+            <div class="d-flex align-items-center gap-1 ms-auto">
+                <button type="button" class="btn btn-sm btn-success py-0 px-2 fw-semibold"
+                        disabled="@(!CanFinishDrawing)"
+                        @onclick="OnFinishDrawing">
+                    <i class="bi bi-check2-circle me-1"></i>Terminar
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-light py-0 px-2"
+                        disabled="@(VertexCount == 0)"
+                        @onclick="OnUndoVertex"
+                        title="Quitar último vértice">
+                    <i class="bi bi-backspace"></i>
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2"
+                        @onclick='() => SetMode("navigate")'>
+                    Cancelar
+                </button>
+            </div>
+        </div>
+    }
+    else if (ActiveMode == "draw_point")
+    {
+        <div class="vs-drawing-hud anim-fade-in">
+            <span class="badge bg-warning text-dark">
+                <i class="bi bi-geo-alt-fill me-1"></i>Nuevo Suministro / Código Fijo
+            </span>
+            <span class="small text-light">Haz clic sobre el lote o vivienda para registrar el suministro automáticamente</span>
+            <button type="button" class="btn btn-sm btn-outline-light py-0 px-2 ms-auto" @onclick='() => SetMode("navigate")'>
+                Cancelar
+            </button>
+        </div>
+    }
+    else if (ActiveMode == "pick_coords")
+    {
+        <div class="vs-drawing-hud anim-fade-in">
+            <span class="badge bg-success">
+                <i class="bi bi-crosshair me-1"></i>Capturar Ubicación GPS
+            </span>
+            <span class="small text-light">Haz clic en el punto exacto del mapa para cargar sus coordenadas en el formulario</span>
+            <button type="button" class="btn btn-sm btn-outline-light py-0 px-2 ms-auto" @onclick='() => SetMode("navigate")'>
+                Cancelar
+            </button>
+        </div>
+    }
+    else if (ActiveMode == "edit_vertices")
+    {
+        <div class="vs-drawing-hud anim-fade-in">
+            <span class="badge bg-success">
+                <i class="bi bi-arrows-move me-1"></i>Edición de Vértices Activa
+            </span>
+            <span class="small text-light">
+                @(HasSelection ? "Arrastra los nodos circulares sobre el mapa para modificar la geometría en vivo" : "Selecciona cualquier Manzana, Lote, Vía o Suministro para mover sus vértices")
+            </span>
+            <button type="button" class="btn btn-sm btn-outline-light py-0 px-2 ms-auto" @onclick='() => SetMode("navigate")'>
+                Listo
+            </button>
+        </div>
+    }
+    else if (ActiveMode == "delete_box")
+    {
+        <div class="vs-drawing-hud anim-fade-in">
+            <span class="badge bg-danger">
+                <i class="bi bi-eraser-fill me-1"></i>Eliminar vectores generados por cuadro
+            </span>
+            <span class="small text-light">Arrastra un recuadro rojo sobre los vectores creados que deseas eliminar</span>
+            <button type="button" class="btn btn-sm btn-outline-light py-0 px-2 ms-auto" @onclick='() => SetMode("navigate")'>
+                Cancelar
+            </button>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public bool IsExpanded { get; set; } = true;
+    [Parameter] public EventCallback<bool> IsExpandedChanged { get; set; }
+    [Parameter] public string ActiveMode { get; set; } = "navigate";
+    [Parameter] public EventCallback<string> ActiveModeChanged { get; set; }
+    [Parameter] public int VertexCount { get; set; }
+    [Parameter] public bool HasSelection { get; set; }
+    [Parameter] public bool HasSelectedManzana { get; set; }
+    [Parameter] public bool CanUndo { get; set; }
+    [Parameter] public string CurrentBasemap { get; set; } = "osm";
+
+    [Parameter] public EventCallback OnFinishDrawing { get; set; }
+    [Parameter] public EventCallback OnUndoVertex { get; set; }
+    [Parameter] public EventCallback OnDeleteSelected { get; set; }
+    [Parameter] public EventCallback OnEditSelectedAttributes { get; set; }
+    [Parameter] public EventCallback OnSubdivideSelectedManzana { get; set; }
+    [Parameter] public EventCallback OnUndoLastCreated { get; set; }
+    [Parameter] public EventCallback OnOpenStudioPanel { get; set; }
+    [Parameter] public EventCallback OnExportSql { get; set; }
+    [Parameter] public EventCallback<string> OnBasemapChanged { get; set; }
+
+    private bool IsDrawingPolyOrLine =>
+        ActiveMode is "draw_manzana" or "draw_lote" or "draw_via";
+
+    private bool CanFinishDrawing =>
+        (ActiveMode is "draw_manzana" or "draw_lote" && VertexCount >= 3) ||
+        (ActiveMode == "draw_via" && VertexCount >= 2);
+
+    private string GetModeBadgeText() => ActiveMode switch
+    {
+        "draw_manzana" => "Trazando Manzana",
+        "draw_lote" => "Trazando Lote",
+        "draw_via" => "Trazando Vía",
+        _ => "Dibujando"
+    };
+
+    private async Task ToggleExpanded(bool val)
+    {
+        IsExpanded = val;
+        await IsExpandedChanged.InvokeAsync(val);
+    }
+
+    private async Task SetMode(string mode)
+    {
+        await ActiveModeChanged.InvokeAsync(mode);
+    }
+
+    private async Task HandleBasemapChange(ChangeEventArgs e)
+    {
+        var val = e.Value?.ToString() ?? "osm";
+        await OnBasemapChanged.InvokeAsync(val);
+    }
+}

@@ -1,0 +1,864 @@
+@using System.Globalization
+@using System.Net.Http.Json
+@using System.Text.Json
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<div class="drawer-view-container">
+    <!-- Encabezado y Resumen en Vivo de Capas SIG -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h6 class="fw-bold mb-0 text-dark d-flex align-items-center gap-2">
+                <i class="bi bi-vector-pen text-primary"></i>
+                <span>Registro Catastral y SIG Vector Studio</span>
+            </h6>
+            <small class="text-muted">Registra <strong>Suministros</strong>, <strong>Lotes</strong>, <strong>Manzanas</strong> y <strong>Vías</strong> directamente en BD</small>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-1 px-2" @onclick="CargarResumenAsync" title="Actualizar conteos">
+            <i class="bi bi-arrow-clockwise"></i>
+        </button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(feedbackOk))
+    {
+        <div class="alert alert-success alert-dismissible fade show py-2 px-3 small mb-3 shadow-sm" role="alert">
+            <i class="bi bi-check-circle-fill me-1"></i>@feedbackOk
+            <button type="button" class="btn-close py-2 px-2" @onclick="() => feedbackOk = null"></button>
+        </div>
+    }
+    @if (!string.IsNullOrEmpty(feedbackError))
+    {
+        <div class="alert alert-danger alert-dismissible fade show py-2 px-3 small mb-3 shadow-sm" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-1"></i>@feedbackError
+            <button type="button" class="btn-close py-2 px-2" @onclick="() => feedbackError = null"></button>
+        </div>
+    }
+
+    <!-- Tarjetas de Resumen Rápido -->
+    <div class="row g-2 mb-3">
+        <div class="col-3">
+            <div class="p-2 border rounded bg-white text-center shadow-sm">
+                <span class="d-block text-muted" style="font-size:0.66rem;">Manzanas</span>
+                <strong class="text-danger">@totManzanas</strong>
+                <small class="d-block text-muted" style="font-size:0.62rem;">+@genManzanas nuevas</small>
+            </div>
+        </div>
+        <div class="col-3">
+            <div class="p-2 border rounded bg-white text-center shadow-sm">
+                <span class="d-block text-muted" style="font-size:0.66rem;">Lotes</span>
+                <strong class="text-info">@totLotes</strong>
+                <small class="d-block text-muted" style="font-size:0.62rem;">+@genLotes nuevos</small>
+            </div>
+        </div>
+        <div class="col-3">
+            <div class="p-2 border rounded bg-white text-center shadow-sm">
+                <span class="d-block text-muted" style="font-size:0.66rem;">Suministros</span>
+                <strong class="text-warning">@totCodigos</strong>
+                <small class="d-block text-muted" style="font-size:0.62rem;">+@genCodigos nuevos</small>
+            </div>
+        </div>
+        <div class="col-3">
+            <div class="p-2 border rounded bg-white text-center shadow-sm">
+                <span class="d-block text-muted" style="font-size:0.66rem;">Vías</span>
+                <strong style="color:#9333ea;">@totVias</strong>
+                <small class="d-block text-muted" style="font-size:0.62rem;">+@genVias nuevas</small>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sub-pestañas de Registro / Edición -->
+    <div class="d-flex flex-wrap gap-1 mb-3">
+        <button type="button" class="role-filter-pill @(seccion == "suministro" ? "active-all" : "")" @onclick='() => seccion = "suministro"'>
+            <i class="bi bi-house-add-fill text-warning"></i> + Suministro
+        </button>
+        <button type="button" class="role-filter-pill @(seccion == "lote" ? "active-all" : "")" @onclick='() => seccion = "lote"'>
+            <i class="bi bi-pentagon text-info"></i> + Lote / Predio
+        </button>
+        <button type="button" class="role-filter-pill @(seccion == "manzana" ? "active-all" : "")" @onclick='() => seccion = "manzana"'>
+            <i class="bi bi-bounding-box text-danger"></i> + Manzana / Subdividir
+        </button>
+        <button type="button" class="role-filter-pill @(seccion == "via" ? "active-all" : "")" @onclick='() => seccion = "via"'>
+            <i class="bi bi-signpost-split-fill" style="color:#9333ea;"></i> + Vía / Calle
+        </button>
+        <button type="button" class="role-filter-pill @(seccion == "inspector" ? "active-all" : "")" @onclick='() => seccion = "inspector"'>
+            <i class="bi bi-sliders2 text-primary"></i> Inspector @(HasSelectedFeature ? $"(#{SelectedFeatureId})" : "")
+        </button>
+    </div>
+
+    @if (seccion == "suministro")
+    {
+        <!-- 1. REGISTRAR NUEVO SUMINISTRO / ABONADO (CÓDIGO FIJO) -->
+        <div class="card border shadow-sm bg-white">
+            <div class="card-header bg-white py-2 px-3 d-flex justify-content-between align-items-center">
+                <span class="fw-bold small text-dark">
+                    <i class="bi bi-house-add-fill text-warning me-1"></i>Registrar Nuevo Suministro / Abonado
+                </span>
+                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size:0.74rem;"
+                        @onclick="ElegirPuntoSuministroEnMapa">
+                    <i class="bi bi-crosshair me-1"></i>Elegir punto en Mapa
+                </button>
+            </div>
+            <div class="card-body p-3">
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label small text-muted mb-1">Latitud WGS84</label>
+                        <input type="number" step="0.0000001" class="form-control form-control-sm" @bind="cfLatitud" placeholder="-16.3950" />
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small text-muted mb-1">Longitud WGS84</label>
+                        <div class="input-group input-group-sm">
+                            <input type="number" step="0.0000001" class="form-control" @bind="cfLongitud" placeholder="-60.9600" />
+                            <button type="button" class="btn btn-outline-secondary" @onclick="AutocalcularCodigosSuministro" title="Auto-calcular código catastral según coordenadas">
+                                <i class="bi bi-magic"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="col-12">
+                        <label class="form-label small text-muted mb-1">Nombre Completo del Titular / Abonado</label>
+                        <input type="text" class="form-control form-control-sm" @bind="cfNombre" placeholder="Ej: Carlos Alberto Justiniano Saucedo" />
+                    </div>
+
+                    <div class="col-6">
+                        <label class="form-label small text-muted mb-1">Código Fijo (N° Medidor)</label>
+                        <input type="number" class="form-control form-control-sm" @bind="cfCodFijo" placeholder="Autogenerado si vacío" />
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small text-muted mb-1">Código Catastral SIG</label>
+                        <input type="text" class="form-control form-control-sm" @bind="cfCodSig" placeholder="Ej: 105-01-04 (Auto)" />
+                    </div>
+
+                    <div class="col-8">
+                        <label class="form-label small text-muted mb-1">Estado del Servicio de Agua</label>
+                        <select class="form-select form-select-sm" @bind="cfEstado">
+                            <option value="1">1 · Activo / Servicio Normal</option>
+                            <option value="2">2 · En Mora / Candidato Para Corte</option>
+                            <option value="3">3 · Cortado / Suspendido</option>
+                            <option value="0">0 · Cortado (Pendiente Reconexión)</option>
+                        </select>
+                    </div>
+                    <div class="col-4 d-flex align-items-end">
+                        <div class="form-check mb-1">
+                            <input class="form-check-input" type="checkbox" id="chkCfVerificado" @bind="cfVerificado" />
+                            <label class="form-check-label small" for="chkCfVerificado">Verificado</label>
+                        </div>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(cfUbicacionDetectada))
+                    {
+                        <div class="col-12">
+                            <div class="p-2 rounded bg-light border small text-secondary" style="font-size:0.74rem;">
+                                <i class="bi bi-geo-fill text-success me-1"></i>@cfUbicacionDetectada
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <div class="d-flex gap-2 mt-3">
+                    <button type="button" class="btn btn-sm btn-primary flex-fill fw-semibold"
+                            disabled="@isSaving" @onclick="GuardarNuevoSuministroAsync">
+                        @if (isSaving)
+                        {
+                            <span class="spinner-border spinner-border-sm me-1"></span>
+                        }
+                        <i class="bi bi-check2-circle me-1"></i>Registrar Suministro en BD
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-warning"
+                            @onclick='() => OnStartMapTool.InvokeAsync("draw_point")'
+                            title="Inserción rápida con un solo clic directo en el mapa">
+                        <i class="bi bi-cursor-fill me-1"></i>Clic Rápido
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+    else if (seccion == "lote")
+    {
+        <!-- 2. REGISTRAR NUEVO LOTE / PREDIO CATASTRAL -->
+        <div class="card border shadow-sm bg-white">
+            <div class="card-header bg-white py-2 px-3">
+                <span class="fw-bold small text-dark">
+                    <i class="bi bi-pentagon text-info me-1"></i>Registrar Nuevo Lote / Terreno
+                </span>
+            </div>
+            <div class="card-body p-3">
+                <p class="small text-muted mb-2">
+                    Configura los datos opcionales del predio y pulsa <strong>Trazar Lote en el Mapa</strong>. El sistema detecta automáticamente la Manzana contenedora y el siguiente <code>NroLote</code> correlativo.
+                </p>
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label small text-muted mb-1">N° de Lote (Opcional)</label>
+                        <input type="text" class="form-control form-control-sm" @bind="loteNroManual" placeholder="Auto (01, 02...)" />
+                    </div>
+                    <div class="col-6 d-flex align-items-end">
+                        <div class="form-check mb-1">
+                            <input class="form-check-input" type="checkbox" id="chkLoteConAgua" @bind="loteCrearAgua" />
+                            <label class="form-check-label small fw-semibold text-primary" for="chkLoteConAgua">
+                                Crear con suministro de agua
+                            </label>
+                        </div>
+                    </div>
+
+                    @if (loteCrearAgua)
+                    {
+                        <div class="col-8">
+                            <label class="form-label small text-muted mb-1">Titular del Suministro en el Lote</label>
+                            <input type="text" class="form-control form-control-sm" @bind="loteTitularAgua" placeholder="Nombre del propietario (o autogenerado)" />
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label small text-muted mb-1">Estado Agua</label>
+                            <select class="form-select form-select-sm" @bind="loteEstadoAgua">
+                                <option value="1">Activo</option>
+                                <option value="2">Para Corte</option>
+                                <option value="3">Cortado</option>
+                            </select>
+                        </div>
+                    }
+                </div>
+
+                <button type="button" class="btn btn-sm btn-info text-white fw-semibold w-100 mt-3"
+                        @onclick="IniciarTrazoLoteEnMapa">
+                    <i class="bi bi-vector-pen me-1"></i>Trazar Polígono de Lote en el Mapa
+                </button>
+            </div>
+        </div>
+    }
+    else if (seccion == "manzana")
+    {
+        <!-- 3. REGISTRAR NUEVA MANZANA Y SUBDIVISIÓN AUTOMÁTICA -->
+        <div class="card border shadow-sm bg-white mb-3">
+            <div class="card-header bg-white py-2 px-3">
+                <span class="fw-bold small text-dark">
+                    <i class="bi bi-bounding-box text-danger me-1"></i>Trazar Nueva Manzana Urbana
+                </span>
+            </div>
+            <div class="card-body p-3">
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label small text-muted mb-1">Unidad Vecinal (UV)</label>
+                        <input type="text" class="form-control form-control-sm" @bind="mzaUvManual" placeholder="Auto (ej. 105 o UV 15)" />
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small text-muted mb-1">N° Manzana (MZA)</label>
+                        <input type="text" class="form-control form-control-sm" @bind="mzaNroManual" placeholder="Auto correlativo" />
+                    </div>
+                </div>
+                <button type="button" class="btn btn-sm btn-danger fw-semibold w-100 mt-3"
+                        @onclick="IniciarTrazoManzanaEnMapa">
+                    <i class="bi bi-bounding-box me-1"></i>Dibujar Polígono de Manzana en el Mapa
+                </button>
+            </div>
+        </div>
+
+        <!-- Subdivisión Automática de Manzana en Lotes + Agua -->
+        <div class="card border shadow-sm bg-white">
+            <div class="card-header bg-white py-2 px-3 d-flex justify-content-between align-items-center">
+                <span class="fw-bold small text-dark">
+                    <i class="bi bi-grid-3x3-gap-fill text-primary me-1"></i>Auto-Subdividir Manzana en Lotes
+                </span>
+                @if (IsManzanaSelected)
+                {
+                    <span class="badge bg-danger-subtle text-danger">Manzana #@SelectedFeatureId seleccionada</span>
+                }
+            </div>
+            <div class="card-body p-3">
+                <div class="row g-2 align-items-end">
+                    <div class="col-4">
+                        <label class="form-label small text-muted mb-1">ID Manzana</label>
+                        <input type="number" class="form-control form-control-sm" @bind="subdivIdManzana" placeholder="ID MZA" />
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small text-muted mb-1">Cant. Lotes aprox.</label>
+                        <input type="number" min="2" max="40" class="form-control form-control-sm" @bind="subdivCantidad" />
+                    </div>
+                    <div class="col-4">
+                        <div class="form-check mb-1">
+                            <input class="form-check-input" type="checkbox" id="chkSubdivAgua" @bind="subdivConAgua" />
+                            <label class="form-check-label small" for="chkSubdivAgua">Con Agua</label>
+                        </div>
+                    </div>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-primary fw-semibold w-100 mt-3"
+                        disabled="@(isSaving || subdivIdManzana <= 0)"
+                        @onclick="EjecutarSubdivisionManzanaAsync">
+                    <i class="bi bi-grid-3x3-gap me-1"></i>Generar Lotes y Suministros en Manzana #@subdivIdManzana
+                </button>
+            </div>
+        </div>
+    }
+    else if (seccion == "via")
+    {
+        <!-- 4. REGISTRAR NUEVA VÍA / CALLE -->
+        <div class="card border shadow-sm bg-white">
+            <div class="card-header bg-white py-2 px-3">
+                <span class="fw-bold small text-dark">
+                    <i class="bi bi-signpost-split-fill me-1" style="color:#9333ea;"></i>Registrar Nueva Vía / Eje Vial (Ruteo Dijkstra)
+                </span>
+            </div>
+            <div class="card-body p-3">
+                <p class="small text-muted mb-2">
+                    Las vías registradas aquí se incorporan automáticamente al grafo vial <strong>Dijkstra</strong> para calcular rutas óptimas de corte y reconexión.
+                </p>
+                <div class="row g-2">
+                    <div class="col-7">
+                        <label class="form-label small text-muted mb-1">Nombre de la Vía</label>
+                        <input type="text" class="form-control form-control-sm" @bind="viaNombreManual" placeholder="Ej: Calle Bolívar / Av. Santa Cruz" />
+                    </div>
+                    <div class="col-5">
+                        <label class="form-label small text-muted mb-1">Tipo de Vía</label>
+                        <select class="form-select form-select-sm" @bind="viaTipoManual">
+                            <option value="Calle">Calle</option>
+                            <option value="Avenida">Avenida</option>
+                            <option value="Pasaje">Pasaje</option>
+                            <option value="Camino">Camino</option>
+                        </select>
+                    </div>
+                </div>
+                <button type="button" class="btn btn-sm text-white fw-semibold w-100 mt-3"
+                        style="background:#9333ea;"
+                        @onclick="IniciarTrazoViaEnMapa">
+                    <i class="bi bi-bezier2 me-1"></i>Trazar Eje de Vía en el Mapa
+                </button>
+            </div>
+        </div>
+    }
+    else if (seccion == "inspector")
+    {
+        <!-- 5. INSPECTOR Y EDITOR DE ATRIBUTOS DEL VECTOR SELECCIONADO -->
+        <div class="card border shadow-sm bg-white mb-3">
+            <div class="card-header bg-white py-2 px-3 d-flex justify-content-between align-items-center">
+                <span class="fw-bold small text-dark">
+                    <i class="bi bi-sliders2 text-primary me-1"></i>Editor de Atributos Vectoriales
+                </span>
+                @if (HasSelectedFeature)
+                {
+                    <span class="badge bg-primary">@SelectedLayer.ToUpperInvariant() · #@SelectedFeatureId</span>
+                }
+            </div>
+            <div class="card-body p-3">
+                @if (!HasSelectedFeature)
+                {
+                    <div class="text-center py-3 text-muted small">
+                        <i class="bi bi-hand-index-thumb fs-3 d-block mb-1"></i>
+                        Haz clic sobre cualquier <strong>Manzana</strong>, <strong>Lote</strong>, <strong>Suministro</strong> o <strong>Vía</strong> en el mapa para editar sus atributos o mover sus vértices.
+                    </div>
+                }
+                else
+                {
+                    <div class="row g-2">
+                        @foreach (var key in EditableKeysForSelected())
+                        {
+                            <div class="col-6">
+                                <label class="form-label small text-muted mb-1" style="font-size:0.72rem;">@key</label>
+                                @if (SelectedLayer == "codigosfijos" && key == "Estado")
+                                {
+                                    <select class="form-select form-select-sm"
+                                            value="@GetEditVal(key)"
+                                            @onchange="e => SetEditVal(key, e.Value?.ToString())">
+                                        <option value="1">1 · Activo</option>
+                                        <option value="2">2 · Para Corte</option>
+                                        <option value="3">3 · Cortado</option>
+                                        <option value="0">0 · Reconexión</option>
+                                    </select>
+                                }
+                                else if (SelectedLayer == "vias" && key == "TipoVia")
+                                {
+                                    <select class="form-select form-select-sm"
+                                            value="@GetEditVal(key)"
+                                            @onchange="e => SetEditVal(key, e.Value?.ToString())">
+                                        <option value="Calle">Calle</option>
+                                        <option value="Avenida">Avenida</option>
+                                        <option value="Pasaje">Pasaje</option>
+                                        <option value="Camino">Camino</option>
+                                    </select>
+                                }
+                                else
+                                {
+                                    <input type="text" class="form-control form-control-sm"
+                                           value="@GetEditVal(key)"
+                                           @onchange="e => SetEditVal(key, e.Value?.ToString())" />
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-2 mt-3">
+                        <button type="button" class="btn btn-sm btn-success flex-fill fw-semibold"
+                                disabled="@isSaving" @onclick="GuardarAtributosSeleccionadoAsync">
+                            <i class="bi bi-floppy-fill me-1"></i>Guardar Cambios en BD
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-primary"
+                                @onclick='() => OnStartMapTool.InvokeAsync("edit_vertices")'>
+                            <i class="bi bi-arrows-move me-1"></i>Mover Vértices
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                disabled="@isSaving" @onclick="EliminarSeleccionadoAsync">
+                            <i class="bi bi-trash3-fill"></i>
+                        </button>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    <!-- Herramientas de Mantenimiento Espacial y Exportación a Producción -->
+    <div class="card border shadow-sm bg-white mt-3">
+        <div class="card-body p-2 d-flex flex-wrap gap-2 justify-content-between align-items-center">
+            <button type="button" class="btn btn-sm btn-outline-secondary"
+                    disabled="@isSaving" @onclick="VincularCapasAsync"
+                    title="Vincula automáticamente Lotes con Manzanas y Códigos Fijos con Lotes por intersección espacial">
+                <i class="bi bi-link-45deg me-1"></i>Vincular Capas
+            </button>
+            <div class="d-flex gap-1">
+                <button type="button" class="btn btn-sm btn-outline-success fw-semibold"
+                        @onclick="() => DescargarSqlAsync(true)"
+                        title="Descargar script .SQL idempotente solo con los vectores generados para subir a producción">
+                    <i class="bi bi-database-down me-1"></i>Exportar .SQL (Generados)
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-dark"
+                        @onclick="DescargarGeoJsonActualAsync"
+                        title="Exportar capa en formato GeoJSON estándar">
+                    <i class="bi bi-filetype-json me-1"></i>GeoJSON
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public string SelectedLayer { get; set; } = "";
+    [Parameter] public int SelectedFeatureId { get; set; }
+    [Parameter] public Dictionary<string, object?>? SelectedProperties { get; set; }
+    [Parameter] public EventCallback<string> OnStartMapTool { get; set; }
+    [Parameter] public EventCallback OnRequestPickCoordinates { get; set; }
+    [Parameter] public EventCallback OnDataChanged { get; set; }
+    [Parameter] public EventCallback<(Dictionary<string, string?> Defaults, string Mode)> OnStartConfiguredDrawing { get; set; }
+
+    private string seccion = "suministro";
+    private bool isSaving = false;
+    private string? feedbackOk;
+    private string? feedbackError;
+
+    // Conteos de resumen
+    private int totManzanas, totLotes, totCodigos, totVias;
+    private int genManzanas, genLotes, genCodigos, genVias;
+
+    // Formulario Nuevo Suministro
+    private double? cfLatitud;
+    private double? cfLongitud;
+    private string cfNombre = "";
+    private int? cfCodFijo;
+    private string cfCodSig = "";
+    private int cfEstado = 1;
+    private bool cfVerificado = true;
+    private string? cfUbicacionDetectada;
+
+    // Formulario Nuevo Lote
+    private string loteNroManual = "";
+    private bool loteCrearAgua = true;
+    private string loteTitularAgua = "";
+    private byte loteEstadoAgua = 1;
+
+    // Formulario Nueva Manzana y Subdivisión
+    private string mzaUvManual = "";
+    private string mzaNroManual = "";
+    private int subdivIdManzana;
+    private int subdivCantidad = 8;
+    private bool subdivConAgua = true;
+
+    // Formulario Nueva Vía
+    private string viaNombreManual = "";
+    private string viaTipoManual = "Calle";
+
+    // Inspector de edición
+    private Dictionary<string, string> editFields = new(StringComparer.OrdinalIgnoreCase);
+    private int lastLoadedFeatureId = -1;
+    private string lastLoadedLayer = "";
+
+    private bool HasSelectedFeature => SelectedFeatureId > 0 && !string.IsNullOrWhiteSpace(SelectedLayer);
+    private bool IsManzanaSelected => HasSelectedFeature && string.Equals(SelectedLayer, "manzanas", StringComparison.OrdinalIgnoreCase);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarResumenAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (IsManzanaSelected)
+        {
+            subdivIdManzana = SelectedFeatureId;
+        }
+
+        if (HasSelectedFeature && (SelectedFeatureId != lastLoadedFeatureId || SelectedLayer != lastLoadedLayer))
+        {
+            lastLoadedFeatureId = SelectedFeatureId;
+            lastLoadedLayer = SelectedLayer;
+            CargarCamposEdicion();
+        }
+    }
+
+    public void AbrirInspectorSeleccionado()
+    {
+        seccion = "inspector";
+        CargarCamposEdicion();
+        StateHasChanged();
+    }
+
+    public void AbrirSubdivisionManzana(int idManzana)
+    {
+        subdivIdManzana = idManzana;
+        seccion = "manzana";
+        StateHasChanged();
+    }
+
+    public async Task SetPickedCoordinatesAsync(double lat, double lng)
+    {
+        seccion = "suministro";
+        cfLatitud = Math.Round(lat, 7);
+        cfLongitud = Math.Round(lng, 7);
+        await AutocalcularCodigosSuministro();
+        StateHasChanged();
+    }
+
+    public async Task CargarResumenAsync()
+    {
+        try
+        {
+            using var resp = await Http.GetAsync("api/vector-studio/resumen");
+            if (!resp.IsSuccessStatusCode) return;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            if (root.TryGetProperty("totales", out var tot))
+            {
+                totManzanas = tot.GetProperty("manzanas").GetInt32();
+                totLotes = tot.GetProperty("lotes").GetInt32();
+                totCodigos = tot.GetProperty("codigosfijos").GetInt32();
+                totVias = tot.GetProperty("vias").GetInt32();
+            }
+            if (root.TryGetProperty("generados", out var gen))
+            {
+                genManzanas = gen.GetProperty("manzanas").GetInt32();
+                genLotes = gen.GetProperty("lotes").GetInt32();
+                genCodigos = gen.GetProperty("codigosfijos").GetInt32();
+                genVias = gen.GetProperty("vias").GetInt32();
+            }
+        }
+        catch { }
+    }
+
+    private async Task ElegirPuntoSuministroEnMapa()
+    {
+        await OnRequestPickCoordinates.InvokeAsync();
+    }
+
+    private async Task AutocalcularCodigosSuministro()
+    {
+        if (!cfLatitud.HasValue || !cfLongitud.HasValue) return;
+        try
+        {
+            var resp = await Http.PostAsJsonAsync("api/vector-studio/preview-codes", new
+            {
+                Layer = "codigosfijos",
+                Latitud = cfLatitud.Value,
+                Longitud = cfLongitud.Value
+            });
+            if (!resp.IsSuccessStatusCode) return;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            var r = doc.RootElement;
+            if (r.TryGetProperty("CodFijo", out var cf) && cf.ValueKind == JsonValueKind.Number)
+                cfCodFijo = cf.GetInt32();
+            if (r.TryGetProperty("CodF_SIG", out var sig) && sig.ValueKind == JsonValueKind.String)
+                cfCodSig = sig.GetString() ?? "";
+            if (string.IsNullOrWhiteSpace(cfNombre) && r.TryGetProperty("Nombre", out var nom) && nom.ValueKind == JsonValueKind.String)
+                cfNombre = nom.GetString() ?? "";
+
+            var uv = r.TryGetProperty("UV", out var uEl) ? uEl.ToString() : "-";
+            var mza = r.TryGetProperty("MZA", out var mEl) ? mEl.ToString() : "-";
+            var nro = r.TryGetProperty("NroLote", out var lEl) ? lEl.ToString() : "-";
+            var idLt = r.TryGetProperty("IdLote", out var idEl) && idEl.ValueKind == JsonValueKind.Number ? $"ID Lote #{idEl.GetInt32()}" : "fuera de polígono de lote";
+            cfUbicacionDetectada = $"Detectado: UV {uv} · MZA {mza} · Lote {nro} ({idLt})";
+        }
+        catch { }
+    }
+
+    private async Task GuardarNuevoSuministroAsync()
+    {
+        feedbackOk = feedbackError = null;
+        if (!cfLatitud.HasValue || !cfLongitud.HasValue)
+        {
+            feedbackError = "Selecciona un punto en el mapa o ingresa Latitud y Longitud.";
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            var props = new Dictionary<string, object?>
+            {
+                ["Nombre"] = string.IsNullOrWhiteSpace(cfNombre) ? null : cfNombre.Trim(),
+                ["CodFijo"] = cfCodFijo,
+                ["CodF_SQL"] = cfCodFijo,
+                ["CodF_SIG"] = string.IsNullOrWhiteSpace(cfCodSig) ? null : cfCodSig.Trim(),
+                ["Estado"] = cfEstado,
+                ["EstadoVerificado"] = cfVerificado
+            };
+
+            var payload = new
+            {
+                Layer = "codigosfijos",
+                GeometryType = "Point",
+                CoordinatesJson = JsonSerializer.Serialize(new[] { cfLongitud.Value, cfLatitud.Value }),
+                Properties = props,
+                AutoAssignCodes = true,
+                AutoEnrichContext = true
+            };
+
+            var resp = await Http.PostAsJsonAsync("api/vector-studio/features", payload);
+            if (resp.IsSuccessStatusCode)
+            {
+                await JS.MapaAsync("arquis.clearPickedPin");
+                await JS.MapaAsync("arquis.centerOnCoords", cfLatitud.Value, cfLongitud.Value, 18);
+                feedbackOk = $"Suministro registrado exitosamente en VisorDatosSIG ({cfNombre}).";
+                cfNombre = "";
+                cfCodFijo = null;
+                cfCodSig = "";
+                cfUbicacionDetectada = null;
+                await CargarResumenAsync();
+                await OnDataChanged.InvokeAsync();
+            }
+            else
+            {
+                feedbackError = $"No se pudo registrar el suministro: {await resp.Content.ReadAsStringAsync()}";
+            }
+        }
+        catch (Exception ex)
+        {
+            feedbackError = $"Error al guardar suministro: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task IniciarTrazoLoteEnMapa()
+    {
+        var defaults = new Dictionary<string, string?>
+        {
+            ["NroLote"] = loteNroManual,
+            ["CrearSuministroAgua"] = loteCrearAgua ? "true" : "false",
+            ["TitularAgua"] = loteTitularAgua,
+            ["EstadoAgua"] = loteEstadoAgua.ToString(CultureInfo.InvariantCulture)
+        };
+        await OnStartConfiguredDrawing.InvokeAsync((defaults, "draw_lote"));
+    }
+
+    private async Task IniciarTrazoManzanaEnMapa()
+    {
+        var defaults = new Dictionary<string, string?>
+        {
+            ["UV"] = mzaUvManual,
+            ["MZA"] = mzaNroManual
+        };
+        await OnStartConfiguredDrawing.InvokeAsync((defaults, "draw_manzana"));
+    }
+
+    private async Task IniciarTrazoViaEnMapa()
+    {
+        var defaults = new Dictionary<string, string?>
+        {
+            ["Nombre"] = viaNombreManual,
+            ["TipoVia"] = viaTipoManual
+        };
+        await OnStartConfiguredDrawing.InvokeAsync((defaults, "draw_via"));
+    }
+
+    private async Task EjecutarSubdivisionManzanaAsync()
+    {
+        if (subdivIdManzana <= 0) return;
+        feedbackOk = feedbackError = null;
+        isSaving = true;
+        try
+        {
+            var resp = await Http.PostAsJsonAsync($"api/vector-studio/manzanas/{subdivIdManzana}/subdividir", new
+            {
+                CantidadObjetivo = subdivCantidad,
+                CrearConexionesAgua = subdivConAgua,
+                EstadoInicialAgua = (byte)1
+            });
+            var body = await resp.Content.ReadAsStringAsync();
+            if (resp.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(body);
+                feedbackOk = doc.RootElement.TryGetProperty("mensaje", out var m) ? m.GetString() : "Manzana subdividida exitosamente.";
+                await CargarResumenAsync();
+                await OnDataChanged.InvokeAsync();
+            }
+            else
+            {
+                feedbackError = $"Error al subdividir manzana: {body}";
+            }
+        }
+        catch (Exception ex)
+        {
+            feedbackError = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private IEnumerable<string> EditableKeysForSelected() => (SelectedLayer ?? "").ToLowerInvariant() switch
+    {
+        "manzanas" => ["UV", "MZA", "UV_MZA", "IdOrigen"],
+        "lotes" => ["NroLote", "IdManzana", "IdOrigen"],
+        "codigosfijos" => ["Nombre", "CodFijo", "CodF_SIG", "Estado", "IdLote"],
+        "vias" => ["Nombre", "TipoVia", "OSMID", "OBJECTID"],
+        _ => editFields.Keys
+    };
+
+    private void CargarCamposEdicion()
+    {
+        editFields.Clear();
+        if (SelectedProperties == null) return;
+        foreach (var kv in SelectedProperties)
+        {
+            editFields[kv.Key] = kv.Value?.ToString() ?? "";
+        }
+    }
+
+    private string GetEditVal(string key) =>
+        editFields.TryGetValue(key, out var v) ? v : "";
+
+    private void SetEditVal(string key, string? val) =>
+        editFields[key] = val ?? "";
+
+    private async Task GuardarAtributosSeleccionadoAsync()
+    {
+        if (!HasSelectedFeature) return;
+        feedbackOk = feedbackError = null;
+        isSaving = true;
+        try
+        {
+            var props = new Dictionary<string, object?>();
+            foreach (var k in EditableKeysForSelected())
+            {
+                if (editFields.TryGetValue(k, out var val))
+                    props[k] = val;
+            }
+
+            var resp = await Http.PutAsJsonAsync($"api/vector-studio/features/{SelectedLayer}/{SelectedFeatureId}", new
+            {
+                Properties = props,
+                RecalcularRelacionEspacial = false
+            });
+
+            if (resp.IsSuccessStatusCode)
+            {
+                feedbackOk = $"Atributos de {SelectedLayer} #{SelectedFeatureId} actualizados en SQL Server.";
+                await OnDataChanged.InvokeAsync();
+            }
+            else
+            {
+                feedbackError = $"Error al actualizar: {await resp.Content.ReadAsStringAsync()}";
+            }
+        }
+        catch (Exception ex)
+        {
+            feedbackError = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task EliminarSeleccionadoAsync()
+    {
+        if (!HasSelectedFeature) return;
+        feedbackOk = feedbackError = null;
+        isSaving = true;
+        try
+        {
+            var resp = await Http.DeleteAsync($"api/vector-studio/features/{SelectedLayer}/{SelectedFeatureId}");
+            if (resp.IsSuccessStatusCode)
+            {
+                feedbackOk = $"Vector #{SelectedFeatureId} ({SelectedLayer}) eliminado de la base de datos.";
+                await CargarResumenAsync();
+                await OnDataChanged.InvokeAsync();
+            }
+            else
+            {
+                feedbackError = $"No se pudo eliminar: {await resp.Content.ReadAsStringAsync()}";
+            }
+        }
+        catch (Exception ex)
+        {
+            feedbackError = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task VincularCapasAsync()
+    {
+        feedbackOk = feedbackError = null;
+        isSaving = true;
+        try
+        {
+            var resp = await Http.PostAsync("api/vector-studio/vincular", null);
+            var body = await resp.Content.ReadAsStringAsync();
+            if (resp.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(body);
+                feedbackOk = doc.RootElement.TryGetProperty("mensaje", out var m) ? m.GetString() : "Vinculación espacial completada.";
+                await OnDataChanged.InvokeAsync();
+            }
+            else
+            {
+                feedbackError = body;
+            }
+        }
+        catch (Exception ex)
+        {
+            feedbackError = ex.Message;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task DescargarSqlAsync(bool soloGenerados)
+    {
+        try
+        {
+            var sqlText = await Http.GetStringAsync($"api/vector-studio/export/sql?soloGenerados={soloGenerados.ToString().ToLowerInvariant()}");
+            await JS.MapaAsync("arquis.downloadTextFile", $"capas-sig-produccion-{DateTime.Now:yyyyMMdd-HHmm}.sql", sqlText, "application/sql;charset=utf-8");
+            feedbackOk = "Script SQL de migración descargado exitosamente.";
+        }
+        catch (Exception ex)
+        {
+            feedbackError = $"Error al exportar SQL: {ex.Message}";
+        }
+    }
+
+    private async Task DescargarGeoJsonActualAsync()
+    {
+        var targetLayer = HasSelectedFeature ? SelectedLayer : "codigosfijos";
+        try
+        {
+            var json = await Http.GetStringAsync($"api/vector-studio/export/geojson/{targetLayer}?limit=5000");
+            await JS.MapaAsync("arquis.downloadTextFile", $"{targetLayer}.geojson", json, "application/geo+json;charset=utf-8");
+            feedbackOk = $"Capa {targetLayer}.geojson descargada.";
+        }
+        catch (Exception ex)
+        {
+            feedbackError = $"Error al exportar GeoJSON: {ex.Message}";
+        }
+    }
+}

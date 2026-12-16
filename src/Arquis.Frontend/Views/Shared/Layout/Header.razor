@@ -13,6 +13,13 @@
             <span>Dashboard KPIs</span>
         </button>
         <button type="button" class="btn btn-sm d-flex align-items-center gap-1"
+                style="border: 1px solid #0284c7; background:#0f172a; color:#38bdf8; border-radius:4px; font-weight:600;"
+                @onclick="OpenVectorStudio"
+                title="Abrir SIG Vector Studio Web (Editor y Registro Cartográfico)">
+            <i class="bi bi-vector-pen"></i>
+            <span>Vector Studio</span>
+        </button>
+        <button type="button" class="btn btn-sm d-flex align-items-center gap-1"
                 style="border: 1px solid #1a73e8; background:#e8f0fe; color:#1a73e8; border-radius:4px; font-weight:600;"
                 @onclick="OpenOperationsDrawer"
                 title="Abrir Panel Retráctil de Operaciones, Cuadrillas y Opciones">
@@ -48,6 +55,15 @@
     [Parameter] public EventCallback OnOpenTracking { get; set; }
     [Parameter] public EventCallback OnOpenOperationsDrawer { get; set; }
     [Parameter] public EventCallback OnOpenDashboardKpis { get; set; }
+    [Parameter] public EventCallback OnOpenVectorStudio { get; set; }
+
+    private async Task OpenVectorStudio()
+    {
+        if (OnOpenVectorStudio.HasDelegate)
+            await OnOpenVectorStudio.InvokeAsync();
+        else
+            await OpenOperationsDrawer();
+    }
 
     private async Task OpenDashboardKpis()
     {

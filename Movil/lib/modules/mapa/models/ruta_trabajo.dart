@@ -17,16 +17,14 @@ class PuntoTrabajo {
   PuntoTrabajo.fromJson(Map<String, dynamic> json)
     : id = _id(json['id']),
       rutaTrabajoId = _entero(json['rutaTrabajoId']) ?? 0,
-      orden =
-          _entero(json['orden']) ??
-          (throw const FormatException('Parada sin orden')),
+      orden = _entero(json['orden']) ?? 0,
       idCodigoFijo = _entero(json['idCodigoFijo']),
       idLote = _entero(json['idLote']),
-      codigoSuministro = json['codigoSuministro'] as String?,
-      lote = json['lote'] as String?,
-      titular = json['titular'] as String?,
-      direccion = json['direccion'] as String?,
-      observaciones = json['observaciones'] as String?,
+      codigoSuministro = _texto(json['codigoSuministro'] ?? json['CodigoSuministro']),
+      lote = _texto(json['lote'] ?? json['Lote']),
+      titular = _texto(json['titular'] ?? json['Titular'] ?? json['nombre'] ?? json['Nombre']),
+      direccion = _texto(json['direccion'] ?? json['Direccion']),
+      observaciones = _texto(json['observaciones'] ?? json['Observaciones']),
       estado = json['estado'] as String? ?? 'Pendiente',
       latitud = _numero(json['latitud']),
       longitud = _numero(json['longitud']),
@@ -39,6 +37,22 @@ class PuntoTrabajo {
       estadoFinal = json['estadoFinal'] as String?,
       motivoObservacion = json['motivoObservacion'] as String?,
       fotosEvidenciasJson = json['fotosEvidenciasJson'] as String?;
+
+  String get nombreTitularVisible {
+    final t = titular?.trim();
+    if (t != null &&
+        t.isNotEmpty &&
+        t.toLowerCase() != 'sin nombre' &&
+        t.toLowerCase() != 'usuario registrado' &&
+        t.toLowerCase() != 'usuario suministro') {
+      return t;
+    }
+    if (codigoSuministro != null && codigoSuministro!.isNotEmpty) {
+      return 'Titular $codigoSuministro';
+    }
+    if (lote != null && lote!.isNotEmpty) return lote!;
+    return 'Parada #$orden';
+  }
 
   bool get atendido => const {
     'completado',
@@ -132,6 +146,17 @@ class RutaTrabajo {
     operarioAsignado,
   ].any((op) => op?.trim().toLowerCase() == usuario.trim().toLowerCase());
 
+  bool perteneceASesion({required String usuario, String? nombre}) {
+    final u = usuario.trim().toLowerCase();
+    final n = (nombre ?? '').trim().toLowerCase();
+    return [operarioId, operarioAsignado].any((op) {
+      if (op == null) return false;
+      final val = op.trim().toLowerCase();
+      if (val.isEmpty) return false;
+      return val == u || (n.isNotEmpty && val == n);
+    });
+  }
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'codigo': codigo,
@@ -157,6 +182,11 @@ class RutaTrabajo {
 }
 
 int? _entero(dynamic value) => value is int ? value : int.tryParse('$value');
+String? _texto(dynamic value) {
+  if (value == null) return null;
+  final s = value.toString().trim();
+  return s.isEmpty ? null : s;
+}
 int _id(dynamic value) {
   final id = _entero(value);
   if (id == null || id <= 0) {
@@ -177,11 +207,10 @@ List<PuntoTrabajo> _puntos(dynamic value) {
   final puntos = value
       .map((p) => PuntoTrabajo.fromJson(Map<String, dynamic>.from(p as Map)))
       .toList();
-  if (puntos.any((p) => p.orden <= 0) ||
-      puntos.map((p) => p.id).toSet().length != puntos.length ||
-      puntos.map((p) => p.orden).toSet().length != puntos.length) {
-    throw const FormatException('Secuencia de paradas inválida o duplicada');
-  }
-  puntos.sort((a, b) => a.orden.compareTo(b.orden));
+  puntos.sort((a, b) {
+    final comp = a.orden.compareTo(b.orden);
+    if (comp != 0) return comp;
+    return a.id.compareTo(b.id);
+  });
   return List.unmodifiable(puntos);
 }

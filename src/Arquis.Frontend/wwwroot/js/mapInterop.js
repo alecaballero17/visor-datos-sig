@@ -7,12 +7,15 @@ window.arquis = (() => {
     let selectedLayer = null, selectedId = null, selectedFeature = null;
     let selectedGraphic = null, selectedHaloGraphic = null, selectionLabel = null;
     let refreshTimer = null, detailVersion = 0, refreshVersion = 0;
+    let resizeObserver = null, windowResizeHandler = null;
     let currentWaterFilter = 'all'; // 'all', 'with', 'without'
 
-    // RF-WEB-03: Mapas Base (OSM y Google Maps Satélite / Híbrido)
+    // RF-WEB-03: Mapas Base (OSM, Google Satélite/Híbrido, Esri World Imagery y CartoDB Dark)
     let currentBasemap = 'osm';
     let osmTileLayer = null;
     let googleHybridLayer = null;
+    let esriSatLayer = null;
+    let cartoDarkLayer = null;
 
     // RF-WEB-04 & RF-WEB-05: Punto de Partida y Ruteo Dijkstra
     let isSelectingDeparturePoint = false;
@@ -21,6 +24,22 @@ window.arquis = (() => {
     let currentDijkstraLayer = null;
     let routeStopMarkers = [];
     let is3DTiltActive = false;
+
+    // ── SIG VECTOR STUDIO WEB: Estado de Dibujo y Edición Vectorial ────────────
+    let editorMode = 'navigate'; // 'navigate','draw_manzana','draw_lote','draw_point','draw_via','edit_vertices','delete_box','pick_coords'
+    let editorCallbackRef = null;
+    let pickCallbackRef = null;
+    let editorOverlayGroup = null;
+    let drawPoints = [];
+    let drawPreviewShape = null;
+    let drawVertexMarkers = [];
+    let drawGuideLine = null;
+    let boxStartLatLng = null;
+    let boxSelectionRect = null;
+    let editHandles = [];
+    let editPreviewLayer = null;
+    let pickedPinMarker = null;
+    let editorKeyHandler = null;
 
     // RF-WEB-01: Temporizador de Inactividad de 15 Minutos
     let inactivityTimer = null;
@@ -167,6 +186,9 @@ window.arquis = (() => {
                 pointToLayer: (f, ll) => pointFor(meta, f, ll),
                 onEachFeature: (feature, layer) => {
                     layer.on('click', (e) => {
+                        if (isSelectingDeparturePoint || (editorMode && editorMode !== 'navigate' && editorMode !== 'edit_vertices')) {
+                            return;
+                        }
                         L.DomEvent.stopPropagation(e);
                         selectFeature(key, feature, layer);
                     });
@@ -175,6 +197,9 @@ window.arquis = (() => {
                         if (p && p.AguaLatitud && p.AguaLongitud) {
                             waterMarker([p.AguaLatitud, p.AguaLongitud], p.TieneAgua, `${p.TieneAgua ? 'Con agua' : 'Sin agua'} · Lote ${p.NroLote ?? feature.id}`)
                                 .on('click', (e) => {
+                                    if (isSelectingDeparturePoint || (editorMode && editorMode !== 'navigate' && editorMode !== 'edit_vertices')) {
+                                        return;
+                                    }
                                     L.DomEvent.stopPropagation(e);
                                     selectFeature(key, feature, layer);
                                 }).addTo(symbols);
@@ -294,7 +319,7 @@ window.arquis = (() => {
                 if (Array.isArray(feature.bbox) && feature.bbox.length >= 4) {
                     flyToBbox(feature.bbox);
                 } else if (centerLatLng) {
-                    map.flyTo(centerLatLng, Math.max(map.getZoom(), 18), { animate: true, duration: 1.0 });
+                    safeFlyTo(centerLatLng, Math.max(map.getZoom(), 18), { animate: true, duration: 1.0 });
                 }
             }
         } catch (e) {
@@ -318,6 +343,59 @@ window.arquis = (() => {
 
         showDetail(key, feature);
         document.querySelectorAll('.result-item').forEach(x => x.classList.toggle('active', x.dataset.layer === key && String(x.dataset.id) === String(feature.id)));
+
+        if (editorMode === 'edit_vertices') {
+            startVertexEditingSelected();
+        }
+    }
+
+    // Leaflet 1.9: flyTo hacia el mismo centro en que ya esta el mapa (p. ej. "Centrar" dos veces)
+    // divide por cero y lanza "Invalid LatLng (NaN, NaN)" en cada cuadro de la animacion.
+    // Tambien falla si el contenedor mide 0 px. Estas funciones lo evitan.
+    function mapaListo() {
+        if (!map) return false;
+        try { map.invalidateSize(false); } catch (_) {}
+        const size = map.getSize();
+        return size.x > 0 && size.y > 0;
+    }
+
+    function safeFlyTo(latlng, zoom, opts) {
+        if (!map) return;
+        let destino;
+        try { destino = L.latLng(latlng); } catch (_) { return; }
+        if (!destino || !Number.isFinite(destino.lat) || !Number.isFinite(destino.lng) || Math.abs(destino.lat) > 90) return;
+        const z = Number.isFinite(zoom) ? Math.min(zoom, map.getMaxZoom() || 22) : map.getZoom();
+        try {
+            if (!mapaListo()) { map.setView(destino, z, { animate: false }); return; }
+            const pxActual = map.project(map.getCenter(), map.getZoom());
+            const pxDestino = map.project(destino, map.getZoom());
+            if (pxActual.distanceTo(pxDestino) < 2) {
+                if (z !== map.getZoom()) map.setView(destino, z, { animate: true });
+                return;
+            }
+            map.flyTo(destino, z, opts || { animate: true, duration: 1.0 });
+        } catch (e) {
+            console.warn('flyTo fallo, se usa setView:', e);
+            try { map.setView(destino, z, { animate: false }); } catch (_) {}
+        }
+    }
+
+    function safeFlyToBounds(bounds, opts) {
+        if (!map) return;
+        let b;
+        try { b = L.latLngBounds(bounds); } catch (_) { return; }
+        if (!b || !b.isValid()) return;
+        const o = opts || {};
+        const pad = Array.isArray(o.padding) ? o.padding : [0, 0];
+        try {
+            if (!mapaListo()) { map.fitBounds(b, { padding: pad, maxZoom: o.maxZoom, animate: false }); return; }
+            let zoom = map.getBoundsZoom(b, false, L.point(pad[0] * 2, pad[1] * 2));
+            if (Number.isFinite(o.maxZoom)) zoom = Math.min(zoom, o.maxZoom);
+            safeFlyTo(b.getCenter(), zoom, { animate: true, duration: o.duration || 1.0 });
+        } catch (e) {
+            console.warn('flyToBounds fallo, se usa fitBounds:', e);
+            try { map.fitBounds(b, { padding: pad, maxZoom: o.maxZoom, animate: false }); } catch (_) {}
+        }
     }
 
     function flyToBbox(bbox) {
@@ -333,13 +411,13 @@ window.arquis = (() => {
         // Si es un punto o bbox plano (minX == maxX)
         const isPoint = Math.abs(minX - maxX) < 0.0000001 && Math.abs(minY - maxY) < 0.0000001;
         if (isPoint) {
-            map.flyTo([minY, minX], Math.max(map.getZoom(), 18), { animate: true, duration: 1.0 });
+            safeFlyTo([minY, minX], Math.max(map.getZoom(), 18), { animate: true, duration: 1.0 });
         } else {
             const south = Math.min(minY, maxY);
             const north = Math.max(minY, maxY);
             const west = Math.min(minX, maxX);
             const east = Math.max(minX, maxX);
-            map.flyToBounds([[south, west], [north, east]], { padding: [50, 50], maxZoom: 19, animate: true, duration: 1.0 });
+            safeFlyToBounds([[south, west], [north, east]], { padding: [50, 50], maxZoom: 19, duration: 1.0 });
         }
     }
 
@@ -432,7 +510,7 @@ window.arquis = (() => {
         const latN = Number(lat);
         const lonN = Number(lon);
         if (map && Number.isFinite(latN) && Number.isFinite(lonN) && Math.abs(latN) <= 90) {
-            map.flyTo([latN, lonN], zoom, { animate: true, duration: 1.0 });
+            safeFlyTo([latN, lonN], zoom, { animate: true, duration: 1.0 });
         }
     }
 
@@ -444,25 +522,51 @@ window.arquis = (() => {
         if (!mapEl) return;
         api = (appEl?.dataset?.api || '').replace(/\/$/, '');
 
-        // Si Blazor recreó el <div id="map"> tras navegar, desmontar la instancia vieja
-        if (map && map.getContainer() !== mapEl) {
-            try { map.remove(); } catch (_) {}
-            map = null;
+        const mapContainer = $('map');
+        if (!mapContainer) return;
+
+        // Si ya existía un mapa previo en memoria, verificar si su contenedor fue desprendido del DOM
+        if (map) {
+            try {
+                const prevContainer = map.getContainer ? map.getContainer() : null;
+                if (!prevContainer || prevContainer !== mapContainer || !document.body.contains(prevContainer)) {
+                    map.remove();
+                    map = null;
+                    layerState.clear();
+                    operariosLayer = null;
+                    routeHistoryLayer = null;
+                    rutasTrabajoLayer = null;
+                    operarioMarkers.clear();
+                    selectedGraphic = selectedHaloGraphic = selectionLabel = null;
+                    currentDijkstraLayer = null;
+                    departureMarker = null;
+                    routeStopMarkers = [];
+                }
+            } catch (err) {
+                console.warn('Limpiando mapa huérfano:', err);
+                map = null;
+            }
+        }
+
+        // Si el elemento en el DOM tiene _leaflet_id previo (quedó de un render anterior)
+        if (mapContainer._leaflet_id && !map) {
+            try { delete mapContainer._leaflet_id; } catch (_) { mapContainer._leaflet_id = undefined; }
+        }
+
+        if (!map) {
             layerState.clear();
             operariosLayer = null;
             routeHistoryLayer = null;
             rutasTrabajoLayer = null;
             operarioMarkers.clear();
-            selectedGraphic = selectedHaloGraphic = selectionLabel = null;
-            currentDijkstraLayer = null;
             departureMarker = null;
+            currentDijkstraLayer = null;
             routeStopMarkers = [];
-        }
 
-        if (!map) {
-            map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([-16.400, -60.960], 15);
+            map = L.map(mapContainer, { zoomControl: false, preferCanvas: true }).setView([-16.400, -60.960], 15);
             L.control.zoom({ position: 'bottomright' }).addTo(map);
             map.createPane('selectionPane').style.zIndex = 650;
+            map.createPane('editorPane').style.zIndex = 680;
             
             osmTileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { 
                 maxZoom: 22, 
@@ -474,15 +578,33 @@ window.arquis = (() => {
                 maxNativeZoom: 20,
                 attribution: '&copy; Google Maps Satélite/Híbrido'
             });
+            esriSatLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+                maxZoom: 22,
+                maxNativeZoom: 19,
+                attribution: '&copy; Esri World Imagery'
+            });
+            cartoDarkLayer = L.tileLayer('https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png', {
+                maxZoom: 22,
+                maxNativeZoom: 19,
+                attribution: '&copy; CartoDB Dark Matter'
+            });
             osmTileLayer.addTo(map);
+            editorOverlayGroup = L.layerGroup().addTo(map);
 
             L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map);
 
-            map.on('mousemove', e => { const el = $('coords'); if (el) el.textContent = `Lon: ${e.latlng.lng.toFixed(6)} · Lat: ${e.latlng.lat.toFixed(6)}`; });
+            map.on('mousemove', e => {
+                const el = $('coords');
+                if (el) el.textContent = `Lon: ${e.latlng.lng.toFixed(6)} · Lat: ${e.latlng.lat.toFixed(6)}`;
+                handleEditorMouseMove(e);
+            });
+            map.on('mousedown', handleEditorMouseDown);
+            map.on('mouseup', handleEditorMouseUp);
+            map.on('dblclick', handleEditorDblClick);
             map.on('moveend', scheduleRefresh);
             map.on('zoomend', () => { for (const st of layerState.values()) syncSymbols(st); });
 
-            // Click en mapa: selección o captura de punto de partida
+            // Click en mapa: selección, punto de partida o herramientas de Vector Studio
             map.on('click', (e) => {
                 if (isSelectingDeparturePoint) {
                     isSelectingDeparturePoint = false;
@@ -496,15 +618,36 @@ window.arquis = (() => {
                     }
                     return;
                 }
+                if (editorMode && editorMode !== 'navigate' && editorMode !== 'edit_vertices') {
+                    handleEditorClick(e);
+                    return;
+                }
+                stopVertexEditing();
                 clearSelectionGraphics();
                 if (dotNetRef) {
                     try { dotNetRef.invokeMethodAsync('OnClearSelectionFromMap'); } catch (_) {}
                 }
             });
 
-            window.addEventListener('resize', () => {
+            if (editorKeyHandler) window.removeEventListener('keydown', editorKeyHandler);
+            editorKeyHandler = handleEditorKeyDown;
+            window.addEventListener('keydown', editorKeyHandler);
+
+            windowResizeHandler = () => {
                 if (map) map.invalidateSize();
-            });
+            };
+            window.addEventListener('resize', windowResizeHandler);
+
+            // Paneles y modales cambian el tamano del contenedor sin redimensionar la ventana:
+            // sin esto Leaflet sigue con el tamano viejo y el mapa queda en blanco o cortado.
+            if (typeof ResizeObserver === 'function') {
+                let pendiente = null;
+                resizeObserver = new ResizeObserver(() => {
+                    if (pendiente) cancelAnimationFrame(pendiente);
+                    pendiente = requestAnimationFrame(() => { if (map) map.invalidateSize(false); });
+                });
+                resizeObserver.observe(mapContainer);
+            }
         }
 
         // Forzar cálculo de dimensiones de Leaflet para prevenir mapa en blanco
@@ -712,24 +855,41 @@ window.arquis = (() => {
         if (!map || !ruta || !ruta.puntos || ruta.puntos.length === 0) return;
         ensureLayers();
         clearRutaTrabajo();
+        clearOptimizedRoute();
 
-        const puntos = ruta.puntos.sort((a, b) => (a.orden || 0) - (b.orden || 0));
+        const puntos = [...ruta.puntos].sort((a, b) => (a.orden || 0) - (b.orden || 0));
         let latlngs = [];
         try {
             const feature = JSON.parse(ruta.geometriaRutaGeoJson || '{}');
             if (feature.geometry?.type === 'LineString')
                 latlngs = feature.geometry.coordinates.map(c => [c[1], c[0]]);
         } catch (error) { console.warn('Geometría de ruta no disponible', error); }
+        if (latlngs.length < 2) {
+            latlngs = puntos
+                .filter(p => Number.isFinite(Number(p.latitud)) && Number.isFinite(Number(p.longitud)))
+                .map(p => [Number(p.latitud), Number(p.longitud)]);
+        }
 
         const esCorte = (ruta.tipo || '').toLowerCase().includes('corte');
-        const colorRuta = esCorte ? '#ea4335' : '#1a73e8';
+        const colorRuta = esCorte ? '#dc2626' : '#2563eb';
 
-        // Trazado de conexión de la misión
+        if (latlngs.length >= 2) {
+            L.polyline(latlngs, {
+                color: '#ffffff',
+                weight: 8,
+                opacity: 0.9,
+                lineCap: 'round',
+                lineJoin: 'round'
+            }).addTo(rutasTrabajoLayer);
+        }
+
+        // Trazado de conexión de la misión sobre red vial
         const polyline = latlngs.length >= 2 ? L.polyline(latlngs, {
             color: colorRuta,
-            weight: 3.5,
-            dashArray: '6, 8',
-            opacity: 0.85
+            weight: 4.5,
+            opacity: 0.95,
+            lineCap: 'round',
+            lineJoin: 'round'
         }).addTo(rutasTrabajoLayer) : null;
 
         puntos.forEach((p, idx) => {
@@ -800,17 +960,457 @@ window.arquis = (() => {
         }
     }
 
-    // RF-WEB-03: Alternancia de Mapa Base (OpenStreetMap vs Google Maps Satélite / Híbrido)
+    // RF-WEB-03: Alternancia de Mapa Base (OSM, Google Híbrido, Esri Satélite, CartoDB Dark)
     function setBasemap(mode) {
         if (!map) return;
         currentBasemap = mode;
+        [osmTileLayer, googleHybridLayer, esriSatLayer, cartoDarkLayer].forEach(l => {
+            if (l && map.hasLayer(l)) map.removeLayer(l);
+        });
         if (mode === 'satellite' || mode === 'google' || mode === 'hibrido') {
-            if (map.hasLayer(osmTileLayer)) map.removeLayer(osmTileLayer);
-            if (!map.hasLayer(googleHybridLayer)) googleHybridLayer.addTo(map);
+            if (googleHybridLayer) googleHybridLayer.addTo(map);
+        } else if (mode === 'esri') {
+            if (esriSatLayer) esriSatLayer.addTo(map);
+        } else if (mode === 'dark') {
+            if (cartoDarkLayer) cartoDarkLayer.addTo(map);
         } else {
-            if (map.hasLayer(googleHybridLayer)) map.removeLayer(googleHybridLayer);
-            if (!map.hasLayer(osmTileLayer)) osmTileLayer.addTo(map);
+            if (osmTileLayer) osmTileLayer.addTo(map);
         }
+    }
+
+    function downloadTextFile(filename, textContent, contentType = 'text/plain;charset=utf-8') {
+        try {
+            const blob = new Blob([textContent], { type: contentType });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            }, 300);
+        } catch (e) {
+            console.error('Error descargando archivo de texto:', e);
+        }
+    }
+
+    // ── SIG VECTOR STUDIO WEB: Dibujo, Edición de Vértices y Selección por Cuadro ──
+
+    function editorColorFor(mode) {
+        if (mode === 'draw_manzana') return '#dc2626';
+        if (mode === 'draw_lote') return '#0284c7';
+        if (mode === 'draw_via') return '#9333ea';
+        if (mode === 'draw_point') return '#f59e0b';
+        return '#10b981';
+    }
+
+    function targetRef() {
+        return editorCallbackRef || dotNetRef;
+    }
+
+    function notifyVertexCount() {
+        const ref = targetRef();
+        if (ref) {
+            try { ref.invokeMethodAsync('OnEditorVertexCountChanged', drawPoints.length); } catch (_) {}
+        }
+    }
+
+    function setEditorMode(mode, callbackRef) {
+        if (callbackRef) editorCallbackRef = callbackRef;
+        cancelVectorDrawing(false);
+        stopVertexEditing();
+        editorMode = mode || 'navigate';
+
+        const mapEl = $('map');
+        if (mapEl) {
+            mapEl.style.cursor = (editorMode === 'navigate') ? '' :
+                (editorMode === 'edit_vertices' ? 'pointer' : 'crosshair');
+        }
+
+        if (map) {
+            if (editorMode === 'delete_box') {
+                map.dragging.disable();
+            } else {
+                map.dragging.enable();
+            }
+
+            if (editorMode === 'draw_manzana' || editorMode === 'draw_lote' || editorMode === 'draw_via') {
+                map.doubleClickZoom.disable();
+            } else {
+                map.doubleClickZoom.enable();
+            }
+        }
+
+        if (editorMode === 'edit_vertices' && selectedFeature && selectedLayer && selectedId != null) {
+            startVertexEditingSelected();
+        }
+    }
+
+    function pickCoordinatesOnMap(callbackRef) {
+        pickCallbackRef = callbackRef || editorCallbackRef || dotNetRef;
+        setEditorMode('pick_coords', editorCallbackRef);
+    }
+
+    function setPickedPin(lat, lng, label = 'Ubicación Seleccionada') {
+        if (!map) return;
+        clearPickedPin();
+        const icon = L.divIcon({
+            className: 'vector-picked-pin',
+            html: `<div style="background:#059669; color:#ffffff; padding:3px 9px; border-radius:999px; font-weight:700; font-size:11px; border:2px solid #ffffff; box-shadow:0 3px 10px rgba(0,0,0,0.35); white-space:nowrap;"><i class="bi bi-geo-alt-fill me-1"></i>${esc(label)}</div>`,
+            iconSize: [145, 26],
+            iconAnchor: [72, 26]
+        });
+        pickedPinMarker = L.marker([lat, lng], { icon, pane: 'editorPane' }).addTo(map);
+    }
+
+    function clearPickedPin() {
+        if (pickedPinMarker && map) {
+            map.removeLayer(pickedPinMarker);
+            pickedPinMarker = null;
+        }
+    }
+
+    function cancelVectorDrawing(resetToNavigate = true) {
+        drawPoints = [];
+        if (drawPreviewShape && map) { map.removeLayer(drawPreviewShape); drawPreviewShape = null; }
+        if (drawGuideLine && map) { map.removeLayer(drawGuideLine); drawGuideLine = null; }
+        drawVertexMarkers.forEach(m => { if (map) map.removeLayer(m); });
+        drawVertexMarkers = [];
+        boxStartLatLng = null;
+        if (boxSelectionRect && map) { map.removeLayer(boxSelectionRect); boxSelectionRect = null; }
+        notifyVertexCount();
+        if (resetToNavigate) {
+            editorMode = 'navigate';
+            const mapEl = $('map');
+            if (mapEl) mapEl.style.cursor = '';
+            if (map) {
+                map.dragging.enable();
+                map.doubleClickZoom.enable();
+            }
+            const ref = targetRef();
+            if (ref) {
+                try { ref.invokeMethodAsync('OnEditorModeResetFromMap'); } catch (_) {}
+            }
+        }
+    }
+
+    function updateDrawPreview() {
+        if (!map) return;
+        if (drawPreviewShape) {
+            map.removeLayer(drawPreviewShape);
+            drawPreviewShape = null;
+        }
+        const color = editorColorFor(editorMode);
+        const isPoly = editorMode === 'draw_manzana' || editorMode === 'draw_lote';
+
+        if (isPoly && drawPoints.length >= 3) {
+            drawPreviewShape = L.polygon(drawPoints, {
+                pane: 'editorPane',
+                color: color,
+                weight: 2.5,
+                fillColor: color,
+                fillOpacity: 0.22,
+                interactive: false
+            }).addTo(map);
+        } else if (drawPoints.length >= 2) {
+            drawPreviewShape = L.polyline(drawPoints, {
+                pane: 'editorPane',
+                color: color,
+                weight: 3,
+                interactive: false
+            }).addTo(map);
+        }
+    }
+
+    function handleEditorClick(e) {
+        if (!map) return;
+        const lat = e.latlng.lat;
+        const lng = e.latlng.lng;
+
+        if (editorMode === 'pick_coords') {
+            setPickedPin(lat, lng, `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+            const cb = pickCallbackRef || targetRef();
+            cancelVectorDrawing(true);
+            if (cb) {
+                try { cb.invokeMethodAsync('OnCoordinatesPickedFromMap', lat, lng); } catch (_) {}
+            }
+            return;
+        }
+
+        if (editorMode === 'draw_point') {
+            const ref = targetRef();
+            cancelVectorDrawing(true);
+            if (ref) {
+                try {
+                    ref.invokeMethodAsync('OnVectorDrawnFromMap', 'codigosfijos', 'Point', JSON.stringify([lng, lat]));
+                } catch (err) { console.error(err); }
+            }
+            return;
+        }
+
+        if (editorMode === 'draw_manzana' || editorMode === 'draw_lote' || editorMode === 'draw_via') {
+            // Evitar vértice duplicado por segundo clic de un doble clic
+            if (drawPoints.length > 0) {
+                const prev = drawPoints[drawPoints.length - 1];
+                if (map.latLngToContainerPoint(prev).distanceTo(map.latLngToContainerPoint(e.latlng)) < 4) {
+                    return;
+                }
+            }
+
+            drawPoints.push(e.latlng);
+            const color = editorColorFor(editorMode);
+            const vm = L.circleMarker(e.latlng, {
+                pane: 'editorPane',
+                radius: 5,
+                color: '#ffffff',
+                fillColor: color,
+                fillOpacity: 1,
+                weight: 2,
+                interactive: false
+            }).addTo(map);
+            drawVertexMarkers.push(vm);
+            updateDrawPreview();
+            notifyVertexCount();
+        }
+    }
+
+    function handleEditorMouseMove(e) {
+        if (!map) return;
+        if ((editorMode === 'draw_manzana' || editorMode === 'draw_lote' || editorMode === 'draw_via') && drawPoints.length > 0) {
+            const last = drawPoints[drawPoints.length - 1];
+            const color = editorColorFor(editorMode);
+            const guidePts = (editorMode === 'draw_manzana' || editorMode === 'draw_lote') && drawPoints.length >= 2
+                ? [last, e.latlng, drawPoints[0]]
+                : [last, e.latlng];
+            if (!drawGuideLine) {
+                drawGuideLine = L.polyline(guidePts, {
+                    pane: 'editorPane',
+                    color: color,
+                    weight: 2,
+                    dashArray: '5, 5',
+                    interactive: false
+                }).addTo(map);
+            } else {
+                drawGuideLine.setLatLngs(guidePts);
+            }
+        } else if (editorMode === 'delete_box' && boxStartLatLng) {
+            const b = L.latLngBounds(boxStartLatLng, e.latlng);
+            if (!boxSelectionRect) {
+                boxSelectionRect = L.rectangle(b, {
+                    pane: 'editorPane',
+                    color: '#dc2626',
+                    weight: 2,
+                    dashArray: '5, 5',
+                    fillColor: '#ef4444',
+                    fillOpacity: 0.22,
+                    interactive: false
+                }).addTo(map);
+            } else {
+                boxSelectionRect.setBounds(b);
+            }
+        }
+    }
+
+    function handleEditorMouseDown(e) {
+        if (editorMode === 'delete_box') {
+            boxStartLatLng = e.latlng;
+            if (boxSelectionRect && map) {
+                map.removeLayer(boxSelectionRect);
+                boxSelectionRect = null;
+            }
+        }
+    }
+
+    function handleEditorMouseUp(e) {
+        if (editorMode === 'delete_box' && boxStartLatLng) {
+            const b = L.latLngBounds(boxStartLatLng, e.latlng);
+            boxStartLatLng = null;
+            const minLon = Math.min(b.getWest(), b.getEast());
+            const maxLon = Math.max(b.getWest(), b.getEast());
+            const minLat = Math.min(b.getSouth(), b.getNorth());
+            const maxLat = Math.max(b.getSouth(), b.getNorth());
+
+            const ref = targetRef();
+            cancelVectorDrawing(true);
+            if (Math.abs(maxLon - minLon) > 0.00003 && Math.abs(maxLat - minLat) > 0.00003 && ref) {
+                try {
+                    ref.invokeMethodAsync('OnVectorDeleteBoxFromMap', minLon, minLat, maxLon, maxLat);
+                } catch (_) {}
+            }
+        }
+    }
+
+    function handleEditorDblClick(e) {
+        if (editorMode === 'draw_manzana' || editorMode === 'draw_lote' || editorMode === 'draw_via') {
+            L.DomEvent.stopPropagation(e);
+            finishVectorDrawing();
+        }
+    }
+
+    function undoEditorVertex() {
+        if (drawPoints.length === 0) return;
+        drawPoints.pop();
+        const lastMarker = drawVertexMarkers.pop();
+        if (lastMarker && map) map.removeLayer(lastMarker);
+        if (drawPoints.length === 0 && drawGuideLine && map) {
+            map.removeLayer(drawGuideLine);
+            drawGuideLine = null;
+        }
+        updateDrawPreview();
+        notifyVertexCount();
+    }
+
+    function finishVectorDrawing() {
+        const mode = editorMode;
+        const ref = targetRef();
+        if (mode === 'draw_manzana' || mode === 'draw_lote') {
+            if (drawPoints.length < 3) return false;
+            const layerKey = mode === 'draw_manzana' ? 'manzanas' : 'lotes';
+            const ring = drawPoints.map(p => [Number(p.lng.toFixed(7)), Number(p.lat.toFixed(7))]);
+            ring.push([ring[0][0], ring[0][1]]);
+            cancelVectorDrawing(true);
+            if (ref) {
+                try { ref.invokeMethodAsync('OnVectorDrawnFromMap', layerKey, 'Polygon', JSON.stringify([ring])); } catch (_) {}
+            }
+            return true;
+        }
+        if (mode === 'draw_via') {
+            if (drawPoints.length < 2) return false;
+            const pts = drawPoints.map(p => [Number(p.lng.toFixed(7)), Number(p.lat.toFixed(7))]);
+            cancelVectorDrawing(true);
+            if (ref) {
+                try { ref.invokeMethodAsync('OnVectorDrawnFromMap', 'vias', 'LineString', JSON.stringify(pts)); } catch (_) {}
+            }
+            return true;
+        }
+        return false;
+    }
+
+    function handleEditorKeyDown(e) {
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) {
+            return;
+        }
+        if (editorMode === 'draw_manzana' || editorMode === 'draw_lote' || editorMode === 'draw_via') {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                finishVectorDrawing();
+            } else if (e.key === 'Backspace' || (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey))) {
+                e.preventDefault();
+                undoEditorVertex();
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                cancelVectorDrawing(true);
+            }
+        } else if (editorMode !== 'navigate' && e.key === 'Escape') {
+            e.preventDefault();
+            stopVertexEditing();
+            cancelVectorDrawing(true);
+        }
+    }
+
+    function stopVertexEditing() {
+        editHandles.forEach(h => { if (map) map.removeLayer(h); });
+        editHandles = [];
+        if (editPreviewLayer && map) {
+            map.removeLayer(editPreviewLayer);
+            editPreviewLayer = null;
+        }
+    }
+
+    function startVertexEditingSelected() {
+        stopVertexEditing();
+        if (!map || !selectedFeature || !selectedFeature.geometry || !selectedLayer || selectedId == null) return false;
+
+        const geom = selectedFeature.geometry;
+        const gType = geom.type;
+        const layerKey = selectedLayer;
+        const featId = Number(selectedId);
+        const ref = targetRef();
+
+        const makeHandleIcon = (color = '#0284c7', size = 14) => L.divIcon({
+            className: 'vector-vertex-handle',
+            html: `<div style="width:${size}px; height:${size}px; border-radius:50%; background:${color}; border:2px solid #ffffff; box-shadow:0 2px 6px rgba(0,0,0,0.45); cursor:grab;"></div>`,
+            iconSize: [size, size],
+            iconAnchor: [size / 2, size / 2]
+        });
+
+        if (gType === 'Point' && Array.isArray(geom.coordinates) && geom.coordinates.length >= 2) {
+            const ll = L.latLng(geom.coordinates[1], geom.coordinates[0]);
+            const marker = L.marker(ll, { draggable: true, icon: makeHandleIcon('#10b981', 18), pane: 'editorPane' }).addTo(map);
+            marker.bindTooltip('Arrastra para reubicar este suministro', { direction: 'top' });
+            marker.on('dragend', () => {
+                const pos = marker.getLatLng();
+                const coords = [Number(pos.lng.toFixed(7)), Number(pos.lat.toFixed(7))];
+                selectedFeature.geometry.coordinates = coords;
+                if (ref) {
+                    try { ref.invokeMethodAsync('OnVectorGeometryEditedFromMap', layerKey, featId, 'Point', JSON.stringify(coords)); } catch (_) {}
+                }
+            });
+            editHandles.push(marker);
+            return true;
+        }
+
+        if (gType === 'LineString' && Array.isArray(geom.coordinates)) {
+            const latlngs = geom.coordinates.map(c => L.latLng(c[1], c[0]));
+            editPreviewLayer = L.polyline(latlngs, { pane: 'editorPane', color: '#f43f5e', weight: 3.5, dashArray: '4, 4', interactive: false }).addTo(map);
+
+            latlngs.forEach((ll, idx) => {
+                const handle = L.marker(ll, { draggable: true, icon: makeHandleIcon('#9333ea', 14), pane: 'editorPane' }).addTo(map);
+                handle.on('drag', () => {
+                    latlngs[idx] = handle.getLatLng();
+                    if (editPreviewLayer) editPreviewLayer.setLatLngs(latlngs);
+                });
+                handle.on('dragend', () => {
+                    latlngs[idx] = handle.getLatLng();
+                    const coords = latlngs.map(p => [Number(p.lng.toFixed(7)), Number(p.lat.toFixed(7))]);
+                    selectedFeature.geometry.coordinates = coords;
+                    if (ref) {
+                        try { ref.invokeMethodAsync('OnVectorGeometryEditedFromMap', layerKey, featId, 'LineString', JSON.stringify(coords)); } catch (_) {}
+                    }
+                });
+                editHandles.push(handle);
+            });
+            return true;
+        }
+
+        if ((gType === 'Polygon' || gType === 'MultiPolygon') && Array.isArray(geom.coordinates)) {
+            const rawRing = gType === 'Polygon' ? geom.coordinates[0] : (geom.coordinates[0] && geom.coordinates[0][0]);
+            if (!Array.isArray(rawRing) || rawRing.length < 3) return false;
+
+            let uniquePts = rawRing.map(c => L.latLng(c[1], c[0]));
+            if (uniquePts.length > 3) {
+                const f = uniquePts[0], l = uniquePts[uniquePts.length - 1];
+                if (Math.abs(f.lat - l.lat) < 1e-8 && Math.abs(f.lng - l.lng) < 1e-8) {
+                    uniquePts = uniquePts.slice(0, uniquePts.length - 1);
+                }
+            }
+
+            editPreviewLayer = L.polygon(uniquePts, { pane: 'editorPane', color: '#f43f5e', weight: 3, fillColor: '#fb7185', fillOpacity: 0.25, dashArray: '4, 4', interactive: false }).addTo(map);
+
+            uniquePts.forEach((ll, idx) => {
+                const handle = L.marker(ll, { draggable: true, icon: makeHandleIcon('#0284c7', 14), pane: 'editorPane' }).addTo(map);
+                handle.on('drag', () => {
+                    uniquePts[idx] = handle.getLatLng();
+                    if (editPreviewLayer) editPreviewLayer.setLatLngs(uniquePts);
+                });
+                handle.on('dragend', () => {
+                    uniquePts[idx] = handle.getLatLng();
+                    const ring = uniquePts.map(p => [Number(p.lng.toFixed(7)), Number(p.lat.toFixed(7))]);
+                    ring.push([ring[0][0], ring[0][1]]);
+                    if (gType === 'Polygon') selectedFeature.geometry.coordinates = [ring];
+                    if (ref) {
+                        try { ref.invokeMethodAsync('OnVectorGeometryEditedFromMap', layerKey, featId, 'Polygon', JSON.stringify([ring])); } catch (_) {}
+                    }
+                });
+                editHandles.push(handle);
+            });
+            return true;
+        }
+        return false;
     }
 
     // RF-WEB-04: Selección interactiva del punto de partida inicial de la cuadrilla mediante clic directo
@@ -840,7 +1440,7 @@ window.arquis = (() => {
 
         departureMarker = L.marker([lat, lng], { icon, zIndexOffset: 950 }).addTo(map);
         departureMarker.bindTooltip(label, { permanent: false, direction: 'top' });
-        map.flyTo([lat, lng], Math.max(map.getZoom(), 16), { animate: true, duration: 0.8 });
+        safeFlyTo([lat, lng], Math.max(map.getZoom(), 16), { animate: true, duration: 0.8 });
     }
 
     // RF-WEB-05: Renderizado de Ruta Topológica Optimizada con Dijkstra sobre Ejes Viales
@@ -912,9 +1512,56 @@ window.arquis = (() => {
         return is3DTiltActive;
     }
 
+    // Destrucción limpia del mapa para navegación entre componentes SPA
+    function destroy() {
+        if (resizeObserver) {
+            try { resizeObserver.disconnect(); } catch (_) {}
+            resizeObserver = null;
+        }
+        if (windowResizeHandler) {
+            window.removeEventListener('resize', windowResizeHandler);
+            windowResizeHandler = null;
+        }
+        if (editorKeyHandler) {
+            window.removeEventListener('keydown', editorKeyHandler);
+            editorKeyHandler = null;
+        }
+        stopVertexEditing();
+        clearPickedPin();
+        if (historyPlaybackTimer) {
+            clearInterval(historyPlaybackTimer);
+            historyPlaybackTimer = null;
+        }
+        if (map) {
+            try {
+                map.remove();
+            } catch (_) {}
+            map = null;
+        }
+        layerState.clear();
+        operariosLayer = null;
+        routeHistoryLayer = null;
+        rutasTrabajoLayer = null;
+        operarioMarkers.clear();
+        departureMarker = null;
+        currentDijkstraLayer = null;
+        routeStopMarkers = [];
+    }
+
+    function invalidateSize() {
+        if (!map) return;
+        try {
+            map.invalidateSize(false);
+            setTimeout(() => { if (map) map.invalidateSize(); }, 60);
+            setTimeout(() => { if (map) map.invalidateSize(); }, 200);
+        } catch (_) {}
+    }
+
     return {
         refreshVisibleLayers,
         init,
+        destroy,
+        invalidateSize,
         highlightFeature,
         clearHighlight: clearSelectionGraphics,
         flyToBbox,
@@ -935,7 +1582,17 @@ window.arquis = (() => {
         setDeparturePoint,
         renderOptimizedDijkstraRoute,
         clearOptimizedRoute,
-        toggle3DTilt
+        toggle3DTilt,
+        setEditorMode,
+        finishVectorDrawing,
+        undoEditorVertex,
+        cancelVectorDrawing,
+        startVertexEditingSelected,
+        stopVertexEditing,
+        pickCoordinatesOnMap,
+        setPickedPin,
+        clearPickedPin,
+        downloadTextFile
     };
 })();
 

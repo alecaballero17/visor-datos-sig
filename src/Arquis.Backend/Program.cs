@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true);
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
@@ -18,10 +19,15 @@ builder.Services.AddDbContext<ArquisDbContext>(options =>
 
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<GeoDataService>();
+builder.Services.AddScoped<VectorStudioService>();
 builder.Services.AddScoped<ReportesService>();
 builder.Services.AddScoped<Arquis.Backend.Services.DijkstraRoutingService>();
 builder.Services.AddSingleton<Arquis.Backend.Services.Pdf.PdfReportGeneratorService>();
 builder.Services.AddSingleton<Arquis.Backend.Services.TrackingCacheService>();
+builder.Services.AddHttpClient<LecturaMedidorOcrService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(25);
+});
 builder.Services.AddSignalR();
 
 builder.Services

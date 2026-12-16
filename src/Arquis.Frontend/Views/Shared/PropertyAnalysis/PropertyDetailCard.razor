@@ -47,12 +47,19 @@
 
     @if (!isMinimized)
     {
-        <!-- Barra de Acciones estilo Google Maps (Centrar, Dictamen PDF, Copiar) -->
-        <div class="gmaps-actions-row px-3 py-2 border-bottom d-flex align-items-center gap-2">
+        <!-- Barra de Acciones estilo Google Maps (Centrar, Editar Vector, Dictamen PDF, Copiar) -->
+        <div class="gmaps-actions-row px-3 py-2 border-bottom d-flex flex-wrap align-items-center gap-2">
             <button type="button" class="gmaps-action-pill primary" @onclick="CenterOnMap" title="Centrar este predio en el mapa">
                 <i class="bi bi-geo-alt-fill"></i>
                 <span>Centrar</span>
             </button>
+            @if (OnEditInVectorStudio.HasDelegate)
+            {
+                <button type="button" class="gmaps-action-pill" @onclick="() => OnEditInVectorStudio.InvokeAsync()" title="Editar atributos o mover vértices en Vector Studio">
+                    <i class="bi bi-vector-pen text-primary"></i>
+                    <span>Editar Vector</span>
+                </button>
+            }
             <button type="button" class="gmaps-action-pill" @onclick="RequestFormalReport" title="Generar dictamen técnico oficial en PDF">
                 <i class="bi bi-file-earmark-pdf"></i>
                 <span>Dictamen PDF</span>
@@ -203,6 +210,32 @@
                                             <span>Localizar acometida en el mapa</span>
                                         </button>
                                     }
+
+                                    <div class="mt-2 pt-2 border-top">
+                                        <span class="small text-muted d-block mb-1" style="font-size:0.7rem;">CAMBIAR ESTADO DEL SERVICIO (BD REAL):</span>
+                                        <div class="d-flex flex-wrap gap-1">
+                                            <button type="button" class="btn btn-sm @(reg.EstadoServicio == 1 ? "btn-success" : "btn-outline-success") py-0 px-2" style="font-size:0.72rem;"
+                                                    disabled="@cambiandoEstado"
+                                                    @onclick="() => CambiarEstadoSuministro(reg.IdCodigo, 1)">
+                                                Normal (Activo)
+                                            </button>
+                                            <button type="button" class="btn btn-sm @(reg.EstadoServicio == 2 ? "btn-warning" : "btn-outline-warning") py-0 px-2" style="font-size:0.72rem;"
+                                                    disabled="@cambiandoEstado"
+                                                    @onclick="() => CambiarEstadoSuministro(reg.IdCodigo, 2)">
+                                                Para Corte
+                                            </button>
+                                            <button type="button" class="btn btn-sm @(reg.EstadoServicio == 3 ? "btn-danger" : "btn-outline-danger") py-0 px-2" style="font-size:0.72rem;"
+                                                    disabled="@cambiandoEstado"
+                                                    @onclick="() => CambiarEstadoSuministro(reg.IdCodigo, 3)">
+                                                Cortar
+                                            </button>
+                                            <button type="button" class="btn btn-sm @(reg.EstadoServicio == 0 ? "btn-primary" : "btn-outline-primary") py-0 px-2" style="font-size:0.72rem;"
+                                                    disabled="@cambiandoEstado"
+                                                    @onclick="() => CambiarEstadoSuministro(reg.IdCodigo, 0)">
+                                                Para Reconexión
+                                            </button>
+                                        </div>
+                                    </div>
                                 </div>
                             }
                         }
@@ -261,12 +294,37 @@
     [Parameter] public EventCallback OnCenterRequest { get; set; }
     [Parameter] public EventCallback<int> OnLocateWaterCode { get; set; }
     [Parameter] public EventCallback<int> OnRequestFormalReport { get; set; }
+    [Parameter] public EventCallback OnEditInVectorStudio { get; set; }
 
     private bool isMinimized = false;
     private bool isLoadingFicha = false;
+    private bool cambiandoEstado = false;
     private bool isCopied = false;
     private string activeTab = "resumen";
     private FichaAguaResponse? fichaAgua;
+
+    private async Task CambiarEstadoSuministro(int idCodigo, int nuevoEstado)
+    {
+        cambiandoEstado = true;
+        try
+        {
+            var resp = await Http.PutAsJsonAsync($"api/rutas-trabajo/codigos/{idCodigo}/estado", new { Estado = nuevoEstado });
+            if (resp.IsSuccessStatusCode)
+            {
+                await LoadWaterDetails();
+                await JS.MapaAsync("arquis.refreshVisibleLayers");
+            }
+        }
+        catch (Exception ex)
+        {
+            ErrorService.FromException(ex, "cambio de estado del suministro");
+        }
+        finally
+        {
+            cambiandoEstado = false;
+            StateHasChanged();
+        }
+    }
 
     private bool HasWaterService =>
         (fichaAgua != null && fichaAgua.TieneAgua) ||

@@ -1,4 +1,6 @@
 @page "/dashboard"
+@using System.Text.Json
+@using Arquis.Frontend.Views.Shared.VectorStudio
 @implements IDisposable
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
@@ -6,14 +8,21 @@
 @inject IConfiguration Config
 @inject IUserFriendlyErrorService ErrorService
 
+<RealtimeUpdates OnUpdate="ActualizarCapasOperativas" Events="@(new[] { "ReceivePosicion", "ReceivePuntoActualizado", "ReceiveEstadoServicioActualizado" })" />
+
 <PageTitle>Visor SIG - Dashboard</PageTitle>
 
 <div id="app" class="app-shell" data-api="@apiBase">
-    <Header UserName="@userName" OnLogout="Logout" OnOpenReports="OpenGeneralReports" OnOpenTracking="OpenTrackingModal" OnOpenOperationsDrawer="OpenOperationsDrawer" OnOpenDashboardKpis="OpenDashboardKpisModal" />
+    <Header UserName="@userName"
+            OnLogout="Logout"
+            OnOpenReports="OpenGeneralReports"
+            OnOpenTracking="OpenTrackingModal"
+            OnOpenOperationsDrawer="OpenOperationsDrawer"
+            OnOpenDashboardKpis="OpenDashboardKpisModal"
+            OnOpenVectorStudio="OpenVectorStudioPanel" />
 
     <div class="app-body position-relative flex-grow-1 w-100 h-100">
         <main class="map-wrap position-relative flex-grow-1 w-100 h-100" role="main" aria-label="Visor territorial interactivo">
-            <RealtimeUpdates OnUpdate="ActualizarCapasOperativas" Events="@(new[] { "ReceivePuntoActualizado", "ReceiveEstadoServicioActualizado" })" />
             <!-- Sistema de Alertas y Notificaciones Amigables -->
             <UserFriendlyAlert />
 
@@ -23,7 +32,7 @@
             <div id="coords" class="coords" aria-hidden="true"></div>
 
             <!-- Botón flotante para desplegar el Panel Retráctil de Operaciones -->
-            <button type="button" class="floating-drawer-toggle" @onclick="OpenOperationsDrawer" title="Panel Retráctil de Operaciones, Cuadrillas y Opciones">
+            <button type="button" class="floating-drawer-toggle" @onclick="OpenOperationsDrawer" title="Panel Retráctil de Operaciones, Cuadrillas y Registro SIG">
                 <i class="bi bi-grid-1x2-fill"></i>
                 <span class="d-none d-sm-inline">Panel de Operaciones</span>
             </button>
@@ -45,6 +54,25 @@
                            ShowViasChanged="HandleShowViasChanged"
                            OnToggleMetrics="OpenMetricsModal" />
 
+            <!-- 2.5. Barra Flotante SIG Vector Studio Web (Editor Cartográfico Portado) -->
+            <VectorStudioToolbar @bind-IsExpanded="isVectorToolbarExpanded"
+                                 ActiveMode="@editorMode"
+                                 ActiveModeChanged="SetEditorModeAsync"
+                                 VertexCount="@editorVertexCount"
+                                 HasSelection="@hasSelectedProperty"
+                                 HasSelectedManzana="@(hasSelectedProperty && string.Equals(selectedLayer, "manzanas", StringComparison.OrdinalIgnoreCase))"
+                                 CanUndo="@(createdVectorsHistory.Count > 0)"
+                                 CurrentBasemap="@currentBasemap"
+                                 OnFinishDrawing="FinishVectorDrawingAsync"
+                                 OnUndoVertex="UndoEditorVertexAsync"
+                                 OnDeleteSelected="DeleteSelectedVectorAsync"
+                                 OnEditSelectedAttributes="OpenInspectorForSelected"
+                                 OnSubdivideSelectedManzana="OpenSubdivideForSelectedManzana"
+                                 OnUndoLastCreated="UndoLastCreatedVectorAsync"
+                                 OnOpenStudioPanel="OpenVectorStudioPanel"
+                                 OnExportSql="ExportVectorStudioSqlAsync"
+                                 OnBasemapChanged="ChangeBasemapAsync" />
+
             <!-- 3. Ficha de Diagnóstico y Análisis Predial Reactivo (Al hacer clic o buscar) -->
             @if (hasSelectedProperty)
             {
@@ -55,27 +83,34 @@
                                     OnClose="CloseDetailCard"
                                     OnCenterRequest="CenterOnSelected"
                                     OnLocateWaterCode="LocateWaterCode"
-                                    OnRequestFormalReport="OpenReportForLote" />
+                                    OnRequestFormalReport="OpenReportForLote"
+                                    OnEditInVectorStudio="OpenInspectorForSelected" />
             }
-
-            <!-- 4. Modal de Diagnóstico y Métricas Urbanas del Sector -->
-            <UrbanMetricsWidget @bind-IsOpen="isMetricsModalOpen"
-                                OnRequestSectorReport="OpenReportForSector" />
-
-            <!-- 5. Modal de Informe Técnico Ejecutivo y Bitácora de Auditoría -->
-            <ExecutiveReportModal @bind-IsOpen="isReportModalOpen"
-                                  SelectedLoteId="reportLoteId"
-                                  SelectedUV="reportUV"
-                                  SelectedMZA="reportMZA"
-                                  CurrentUserName="@userName" />
-
-            <!-- Modal de Dashboard Operativo y KPIs (RF-WEB-02) -->
-            <DashboardKpiModal @bind-IsOpen="isKpiModalOpen" />
-
-            <!-- 6. Panel Retráctil Modular de Operaciones, Rutas, Cuadrillas y Configuración -->
-            <OperationsDrawer @ref="operationsDrawer" @bind-IsOpen="isOperationsDrawerOpen" />
         </main>
     </div>
+
+    <!-- Modales y Paneles Retráctiles fuera de .map-wrap (con overflow: hidden) para evitar ocultamiento por contexto de apilamiento -->
+    <UrbanMetricsWidget @bind-IsOpen="isMetricsModalOpen"
+                        OnRequestSectorReport="OpenReportForSector" />
+
+    <ExecutiveReportModal @bind-IsOpen="isReportModalOpen"
+                          SelectedLoteId="reportLoteId"
+                          SelectedUV="reportUV"
+                          SelectedMZA="reportMZA"
+                          CurrentUserName="@userName" />
+
+    <DashboardKpiModal @bind-IsOpen="isKpiModalOpen" @bind-IsOpen:after="OnKpiModalClosed" />
+
+    <OperationsDrawer @ref="operationsDrawer"
+                      @bind-IsOpen="isOperationsDrawerOpen"
+                      @bind-IsOpen:after="OnDrawerClosed"
+                      SelectedLayer="@(hasSelectedProperty ? selectedLayer : "")"
+                      SelectedFeatureId="@(hasSelectedProperty ? selectedId : 0)"
+                      SelectedProperties="@(hasSelectedProperty ? selectedProperties : null)"
+                      OnActivateEditorMode="SetEditorModeAsync"
+                      OnActivateConfiguredDrawing="StartConfiguredDrawingAsync"
+                      OnRequestMapCoordinatePick="StartMapCoordinatePickAsync"
+                      OnVectorDataChanged="RefreshLayersAfterVectorEditAsync" />
 </div>
 
 @code {
@@ -106,21 +141,369 @@
     private string? reportUV = null;
     private string? reportMZA = null;
 
-    // Estado del modal de Dashboard de KPIs Operativos (RF-WEB-02)
+    // Estado del modal de Dashboard de KPIs Operativos (RF-WEB-02) - Cerrado por defecto para no tapar el mapa
     private bool isKpiModalOpen = false;
 
-    private void OpenDashboardKpisModal()
+    private async Task OpenDashboardKpisModal()
     {
         isKpiModalOpen = true;
+    }
+
+    private async Task OnKpiModalClosed()
+    {
+        await JS.MapaAsync("arquis.invalidateSize");
+    }
+
+    private async Task OnDrawerClosed()
+    {
+        await JS.MapaAsync("arquis.invalidateSize");
     }
 
     // Estado del Panel Retráctil de Operaciones y Opciones
     private bool isOperationsDrawerOpen = false;
     private OperationsDrawer? operationsDrawer;
 
+    // Estado de SIG Vector Studio Web
+    private bool isVectorToolbarExpanded = true;
+    private string editorMode = "navigate";
+    private int editorVertexCount = 0;
+    private string currentBasemap = "osm";
+    private string pendingCoordinatePickTarget = "suministro";
+    private Dictionary<string, string?>? pendingDrawDefaults = null;
+    private readonly Stack<(string Layer, int Id)> createdVectorsHistory = new();
+
     private void OpenOperationsDrawer()
     {
         isOperationsDrawerOpen = true;
+    }
+
+    private void OpenVectorStudioPanel()
+    {
+        isVectorToolbarExpanded = true;
+        if (operationsDrawer != null)
+        {
+            operationsDrawer.OpenInTab("vectores");
+        }
+        else
+        {
+            isOperationsDrawerOpen = true;
+        }
+    }
+
+    private async Task OpenInspectorForSelected()
+    {
+        if (operationsDrawer != null)
+        {
+            await operationsDrawer.OpenVectorInspectorAsync();
+        }
+        else
+        {
+            isOperationsDrawerOpen = true;
+        }
+    }
+
+    private async Task OpenSubdivideForSelectedManzana()
+    {
+        if (hasSelectedProperty && string.Equals(selectedLayer, "manzanas", StringComparison.OrdinalIgnoreCase) && operationsDrawer != null)
+        {
+            await operationsDrawer.OpenManzanaSubdivisionAsync(selectedId);
+        }
+    }
+
+    private async Task SetEditorModeAsync(string mode)
+    {
+        editorMode = mode;
+        editorVertexCount = 0;
+        if (mode == "navigate")
+        {
+            pendingDrawDefaults = null;
+        }
+        await JS.MapaAsync("arquis.setEditorMode", mode, dotNetRef);
+        StateHasChanged();
+    }
+
+    private async Task StartConfiguredDrawingAsync((Dictionary<string, string?> Defaults, string Mode) cfg)
+    {
+        pendingDrawDefaults = cfg.Defaults;
+        editorMode = cfg.Mode;
+        editorVertexCount = 0;
+        isVectorToolbarExpanded = true;
+        await JS.MapaAsync("arquis.setEditorMode", cfg.Mode, dotNetRef);
+        StateHasChanged();
+    }
+
+    private async Task StartMapCoordinatePickAsync(string target)
+    {
+        pendingCoordinatePickTarget = target;
+        editorMode = "pick_coords";
+        await JS.MapaAsync("arquis.pickCoordinatesOnMap", dotNetRef);
+        StateHasChanged();
+    }
+
+    private async Task FinishVectorDrawingAsync()
+    {
+        await JS.MapaAsync("arquis.finishVectorDrawing");
+    }
+
+    private async Task UndoEditorVertexAsync()
+    {
+        await JS.MapaAsync("arquis.undoEditorVertex");
+    }
+
+    private async Task ChangeBasemapAsync(string mode)
+    {
+        currentBasemap = mode;
+        await JS.MapaAsync("arquis.setBasemap", mode);
+    }
+
+    private async Task RefreshLayersAfterVectorEditAsync()
+    {
+        await JS.MapaAsync("arquis.refreshVisibleLayers");
+        if (hasSelectedProperty && selectedId > 0)
+        {
+            await JS.MapaAsync("arquis.highlightFeature", selectedLayer, selectedId, false);
+        }
+    }
+
+    private async Task DeleteSelectedVectorAsync()
+    {
+        if (!hasSelectedProperty || selectedId <= 0) return;
+        try
+        {
+            var resp = await Http.DeleteAsync($"api/vector-studio/features/{selectedLayer}/{selectedId}");
+            if (resp.IsSuccessStatusCode)
+            {
+                var deletedLayer = selectedLayer;
+                var deletedId = selectedId;
+                hasSelectedProperty = false;
+                await JS.MapaAsync("arquis.clearHighlight");
+                await JS.MapaAsync("arquis.refreshVisibleLayers");
+                NotifySuccess("Vector Eliminado", $"Se eliminó {deletedLayer} #{deletedId} de la base de datos.");
+            }
+        }
+        catch (Exception ex)
+        {
+            OnMapError("Error al eliminar vector", ex.Message);
+        }
+    }
+
+    private async Task UndoLastCreatedVectorAsync()
+    {
+        if (createdVectorsHistory.Count == 0) return;
+        var last = createdVectorsHistory.Pop();
+        try
+        {
+            var resp = await Http.DeleteAsync($"api/vector-studio/features/{last.Layer}/{last.Id}");
+            if (resp.IsSuccessStatusCode)
+            {
+                if (hasSelectedProperty && selectedLayer == last.Layer && selectedId == last.Id)
+                {
+                    hasSelectedProperty = false;
+                    await JS.MapaAsync("arquis.clearHighlight");
+                }
+                await JS.MapaAsync("arquis.refreshVisibleLayers");
+                NotifySuccess("Deshacer Completado", $"Se revirtió la creación de {last.Layer} #{last.Id}.");
+            }
+        }
+        catch (Exception ex)
+        {
+            OnMapError("No se pudo deshacer", ex.Message);
+        }
+    }
+
+    private async Task ExportVectorStudioSqlAsync()
+    {
+        try
+        {
+            var sqlText = await Http.GetStringAsync("api/vector-studio/export/sql?soloGenerados=true");
+            await JS.MapaAsync("arquis.downloadTextFile", $"capas-sig-produccion-{DateTime.Now:yyyyMMdd-HHmm}.sql", sqlText, "application/sql;charset=utf-8");
+            NotifySuccess("Script SQL Exportado", "Se descargó el script T-SQL idempotente listo para producción.");
+        }
+        catch (Exception ex)
+        {
+            OnMapError("Error al exportar SQL", ex.Message);
+        }
+    }
+
+    private void NotifySuccess(string title, string message)
+    {
+        ErrorService.Notify(new UserErrorMessage
+        {
+            Title = title,
+            Message = message,
+            Severity = ErrorSeverity.Info,
+            Icon = "bi-check-circle-fill"
+        });
+    }
+
+    [JSInvokable]
+    public Task OnEditorVertexCountChanged(int count)
+    {
+        editorVertexCount = count;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnEditorModeResetFromMap()
+    {
+        editorMode = "navigate";
+        editorVertexCount = 0;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task OnCoordinatesPickedFromMap(double lat, double lng)
+    {
+        editorMode = "navigate";
+        if (operationsDrawer != null)
+        {
+            await operationsDrawer.DeliverPickedCoordinatesAsync(pendingCoordinatePickTarget, lat, lng);
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task OnVectorDrawnFromMap(string layer, string geomType, string coordinatesJson)
+    {
+        editorMode = "navigate";
+        editorVertexCount = 0;
+        var defaults = pendingDrawDefaults;
+        pendingDrawDefaults = null;
+
+        try
+        {
+            var props = new Dictionary<string, object?>();
+            bool crearAgua = false;
+            string? titularAgua = null;
+            byte estadoAgua = 1;
+
+            if (defaults != null)
+            {
+                foreach (var kv in defaults)
+                {
+                    if (kv.Key == "CrearSuministroAgua")
+                    {
+                        crearAgua = string.Equals(kv.Value, "true", StringComparison.OrdinalIgnoreCase);
+                    }
+                    else if (kv.Key == "TitularAgua")
+                    {
+                        titularAgua = kv.Value;
+                    }
+                    else if (kv.Key == "EstadoAgua" && byte.TryParse(kv.Value, out var estB))
+                    {
+                        estadoAgua = estB;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(kv.Value))
+                    {
+                        props[kv.Key] = kv.Value;
+                    }
+                }
+            }
+
+            var resp = await Http.PostAsJsonAsync("api/vector-studio/features", new
+            {
+                Layer = layer,
+                GeometryType = geomType,
+                CoordinatesJson = coordinatesJson,
+                Properties = props,
+                AutoAssignCodes = true,
+                AutoEnrichContext = true,
+                CrearSuministroAgua = crearAgua,
+                TitularAgua = titularAgua,
+                EstadoAgua = estadoAgua
+            });
+
+            var body = await resp.Content.ReadAsStringAsync();
+            if (resp.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(body);
+                var createdId = doc.RootElement.TryGetProperty("id", out var idEl) ? idEl.GetInt32() : 0;
+                if (createdId > 0)
+                {
+                    createdVectorsHistory.Push((layer, createdId));
+                }
+
+                await JS.MapaAsync("arquis.refreshVisibleLayers");
+                if (createdId > 0)
+                {
+                    await JS.MapaAsync("arquis.highlightFeature", layer, createdId, false);
+                }
+                NotifySuccess("Vector Guardado en Base de Datos", $"Nuevo registro en '{layer}' (#{createdId}) creado y codificado automáticamente.");
+            }
+            else
+            {
+                OnMapError("No se pudo guardar el vector", body);
+            }
+        }
+        catch (Exception ex)
+        {
+            OnMapError("Error guardando vector", ex.Message);
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task OnVectorGeometryEditedFromMap(string layer, int id, string geomType, string coordinatesJson)
+    {
+        try
+        {
+            var resp = await Http.PutAsJsonAsync($"api/vector-studio/features/{layer}/{id}", new
+            {
+                GeometryType = geomType,
+                CoordinatesJson = coordinatesJson,
+                RecalcularRelacionEspacial = true
+            });
+
+            if (resp.IsSuccessStatusCode)
+            {
+                await JS.MapaAsync("arquis.refreshVisibleLayers");
+                await JS.MapaAsync("arquis.highlightFeature", layer, id, false);
+                NotifySuccess("Geometría Actualizada", $"Los vértices de {layer} #{id} fueron actualizados en SQL Server.");
+            }
+            else
+            {
+                OnMapError("Error al actualizar geometría", await resp.Content.ReadAsStringAsync());
+            }
+        }
+        catch (Exception ex)
+        {
+            OnMapError("Error al actualizar vértices", ex.Message);
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnVectorDeleteBoxFromMap(double minLon, double minLat, double maxLon, double maxLat)
+    {
+        editorMode = "navigate";
+        try
+        {
+            var resp = await Http.PostAsJsonAsync("api/vector-studio/delete-bbox", new
+            {
+                MinLon = minLon,
+                MinLat = minLat,
+                MaxLon = maxLon,
+                MaxLat = maxLat,
+                SoloGenerados = true
+            });
+            var body = await resp.Content.ReadAsStringAsync();
+            if (resp.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(body);
+                var count = doc.RootElement.TryGetProperty("totalEliminados", out var cEl) ? cEl.GetInt32() : 0;
+                await JS.MapaAsync("arquis.refreshVisibleLayers");
+                NotifySuccess("Limpieza por Área Completada", $"Se eliminaron {count} vectores generados dentro del recuadro.");
+            }
+            else
+            {
+                OnMapError("No se pudo eliminar por área", body);
+            }
+        }
+        catch (Exception ex)
+        {
+            OnMapError("Error al borrar área", ex.Message);
+        }
+        await InvokeAsync(StateHasChanged);
     }
 
     private void OpenTrackingModal()
@@ -137,9 +520,24 @@
 
     private void OpenGeneralReports()
     {
-        reportLoteId = hasSelectedProperty ? selectedId : null;
-        reportUV = reportLoteId.HasValue ? null : "Central";
-        reportMZA = null;
+        if (hasSelectedProperty && string.Equals(selectedLayer, "lotes", StringComparison.OrdinalIgnoreCase))
+        {
+            reportLoteId = selectedId;
+            reportUV = null;
+            reportMZA = null;
+        }
+        else if (hasSelectedProperty && string.Equals(selectedLayer, "manzanas", StringComparison.OrdinalIgnoreCase))
+        {
+            reportLoteId = null;
+            reportUV = selectedProperties.TryGetValue("UV", out var uvVal) ? uvVal?.ToString() : null;
+            reportMZA = selectedProperties.TryGetValue("MZA", out var mzaVal) ? mzaVal?.ToString() : null;
+        }
+        else
+        {
+            reportLoteId = null;
+            reportUV = null;
+            reportMZA = null;
+        }
         isReportModalOpen = true;
     }
 
@@ -161,7 +559,9 @@
 
     protected override async Task OnInitializedAsync()
     {
-        apiBase = Config["BackendBaseUrl"] ?? Config["ApiBaseUrl"] ?? Http.BaseAddress?.ToString().TrimEnd('/') ?? "http://localhost:5080";
+        // PublicApiUrl: URL de la API para el JavaScript del navegador ("/" = mismo origen detras de nginx);
+        // BackendBaseUrl la usa el servidor del frontend (puede ser 127.0.0.1).
+        apiBase = (Config["PublicApiUrl"] ?? Config["BackendBaseUrl"] ?? Config["ApiBaseUrl"] ?? Http.BaseAddress?.ToString() ?? "http://localhost:5080").TrimEnd('/');
 
         try
         {
@@ -188,7 +588,8 @@
         if (firstRender)
         {
             dotNetRef = DotNetObjectReference.Create(this);
-            await JS.InvokeVoidAsync("arquis.init", dotNetRef);
+            await JS.MapaAsync("arquis.init", dotNetRef);
+            await ActualizarMarcadoresOperariosEnVivo();
         }
     }
 
@@ -253,14 +654,14 @@
         hasSelectedProperty = true;
 
         // Vuela suavemente a la entidad y enciende el resplandor / iluminación en el mapa
-        await JS.InvokeVoidAsync("arquis.highlightFeature", item.Layer, item.Id, true);
+        await JS.MapaAsync("arquis.highlightFeature", item.Layer, item.Id, true);
         StateHasChanged();
     }
 
     private async Task HandleSearchCleared()
     {
         hasSelectedProperty = false;
-        await JS.InvokeVoidAsync("arquis.clearHighlight");
+        await JS.MapaAsync("arquis.clearHighlight");
         StateHasChanged();
     }
 
@@ -268,31 +669,31 @@
     private async Task HandleWaterFilterChanged(WaterFilterMode mode)
     {
         currentWaterFilter = mode;
-        await JS.InvokeVoidAsync("arquis.setWaterFilter", mode.ToString());
+        await JS.MapaAsync("arquis.setWaterFilter", mode.ToString());
     }
 
     private async Task HandleShowLotesChanged(bool visible)
     {
         showLotes = visible;
-        await JS.InvokeVoidAsync("arquis.setLayerVisibility", "lotes", visible);
+        await JS.MapaAsync("arquis.setLayerVisibility", "lotes", visible);
     }
 
     private async Task HandleShowCodigosChanged(bool visible)
     {
         showCodigos = visible;
-        await JS.InvokeVoidAsync("arquis.setLayerVisibility", "codigosfijos", visible);
+        await JS.MapaAsync("arquis.setLayerVisibility", "codigosfijos", visible);
     }
 
     private async Task HandleShowManzanasChanged(bool visible)
     {
         showManzanas = visible;
-        await JS.InvokeVoidAsync("arquis.setLayerVisibility", "manzanas", visible);
+        await JS.MapaAsync("arquis.setLayerVisibility", "manzanas", visible);
     }
 
     private async Task HandleShowViasChanged(bool visible)
     {
         showVias = visible;
-        await JS.InvokeVoidAsync("arquis.setLayerVisibility", "vias", visible);
+        await JS.MapaAsync("arquis.setLayerVisibility", "vias", visible);
     }
 
     private void OpenMetricsModal()
@@ -303,7 +704,7 @@
     private async Task CloseDetailCard()
     {
         hasSelectedProperty = false;
-        await JS.InvokeVoidAsync("arquis.clearHighlight");
+        await JS.MapaAsync("arquis.clearHighlight");
         StateHasChanged();
     }
 
@@ -311,27 +712,27 @@
     {
         if (selectedBbox != null && selectedBbox.Length == 4)
         {
-            await JS.InvokeVoidAsync("arquis.flyToBbox", (object)selectedBbox);
+            await JS.MapaAsync("arquis.flyToBbox", (object)selectedBbox);
         }
         else if (selectedProperties.TryGetValue("AguaLatitud", out var latVal) &&
                  selectedProperties.TryGetValue("AguaLongitud", out var lonVal) &&
                  double.TryParse(latVal?.ToString(), out var lat) &&
                  double.TryParse(lonVal?.ToString(), out var lon))
         {
-            await JS.InvokeVoidAsync("arquis.centerOnCoords", lat, lon, 18);
+            await JS.MapaAsync("arquis.centerOnCoords", lat, lon, 18);
         }
         else if (selectedProperties.TryGetValue("Latitud", out var latVal2) &&
                  selectedProperties.TryGetValue("Longitud", out var lonVal2) &&
                  double.TryParse(latVal2?.ToString(), out var lat2) &&
                  double.TryParse(lonVal2?.ToString(), out var lon2))
         {
-            await JS.InvokeVoidAsync("arquis.centerOnCoords", lat2, lon2, 18);
+            await JS.MapaAsync("arquis.centerOnCoords", lat2, lon2, 18);
         }
     }
 
     private async Task LocateWaterCode(int codigoId)
     {
-        await JS.InvokeVoidAsync("arquis.highlightFeature", "codigosfijos", codigoId, true);
+        await JS.MapaAsync("arquis.highlightFeature", "codigosfijos", codigoId, true);
     }
 
 
@@ -341,11 +742,47 @@
         Navigation.NavigateTo("/login");
     }
 
-    private async Task ActualizarCapasOperativas() => await JS.InvokeVoidAsync("arquis.refreshVisibleLayers");
+    private async Task ActualizarCapasOperativas()
+    {
+        await ActualizarMarcadoresOperariosEnVivo();
+        await JS.MapaAsync("arquis.refreshVisibleLayers");
+    }
+
+    private async Task ActualizarMarcadoresOperariosEnVivo()
+    {
+        try
+        {
+            var activos = await Http.GetFromJsonAsync<List<OperarioLiveMarkerDto>>("api/tracking/activos");
+            if (activos != null)
+            {
+                foreach (var op in activos)
+                {
+                    await JS.MapaAsync("arquis.updateOperarioMarker", op);
+                }
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private class OperarioLiveMarkerDto
+    {
+        public string OperarioId { get; set; } = "";
+        public string NombreOperario { get; set; } = "";
+        public string Rol { get; set; } = "";
+        public double Latitud { get; set; }
+        public double Longitud { get; set; }
+        public double Velocidad { get; set; }
+        public double Rumbo { get; set; }
+        public int Bateria { get; set; }
+        public DateTime Timestamp { get; set; }
+    }
 
     public void Dispose()
     {
         dotNetRef?.Dispose();
+        _ = JS.MapaAsync("arquis.destroy");
     }
 
     private class SessionData

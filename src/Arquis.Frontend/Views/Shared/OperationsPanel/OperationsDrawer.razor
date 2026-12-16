@@ -1,10 +1,21 @@
 @using Arquis.Frontend.Views.Shared.OperationsPanel.Views
 
 <!-- Backdrop oscuro con desenfoque suave -->
-<div class="operations-drawer-backdrop @(IsOpen ? "open" : "")" @onclick="CloseDrawer"></div>
+<div class="operations-drawer-backdrop @((IsOpen && !isPeekingMap) ? "open" : "")" @onclick="CloseDrawer"></div>
+
+@if (IsOpen && isPeekingMap)
+{
+    <div class="map-pick-banner anim-fade-in-up" role="status">
+        <i class="bi bi-geo-alt-fill text-warning"></i>
+        <span>@(string.IsNullOrEmpty(peekHint) ? "Vista del mapa temporal (panel minimizado)" : peekHint)</span>
+        <button type="button" class="btn btn-sm btn-primary rounded-pill px-3 py-1" @onclick="RestoreFromPeek">
+            <i class="bi bi-layout-sidebar-inset-reverse me-1"></i>Volver al Panel
+        </button>
+    </div>
+}
 
 <!-- Panel Retráctil Lateral (Sliding Drawer) -->
-<aside class="operations-drawer @(IsOpen ? "open" : "")" aria-label="Panel de Operaciones y Opciones">
+<aside class="operations-drawer @((IsOpen && !isPeekingMap) ? "open" : "")" aria-label="Panel de Operaciones y Registro SIG">
     <!-- Encabezado del Panel Retráctil -->
     <div class="drawer-header">
         <div class="d-flex align-items-center gap-2">
@@ -12,26 +23,35 @@
                 <i class="bi bi-grid-1x2-fill"></i>
             </div>
             <div>
-                <h6 class="mb-0 fw-bold text-dark">Centro de Asignación de Trabajos</h6>
-                <small class="text-muted">Operaciones SIG · <strong>Cortadores</strong> y <strong>Reconectores</strong></small>
+                <h6 class="mb-0 fw-bold text-dark">Centro de Operaciones y Registro SIG</h6>
+                <small class="text-muted">Cuadrillas · <strong>Vector Studio</strong> · Cortes y Reconexiones</small>
             </div>
         </div>
-        <button type="button" class="btn-close" @onclick="CloseDrawer" aria-label="Cerrar panel"></button>
+        <div class="d-flex align-items-center gap-1">
+            <button type="button" class="btn btn-sm btn-outline-secondary py-1 px-2" @onclick="() => PeekMap()" title="Ocultar temporalmente el panel para interactuar con el mapa">
+                <i class="bi bi-map me-1"></i>Ver mapa
+            </button>
+            <button type="button" class="btn-close ms-1" @onclick="CloseDrawer" aria-label="Cerrar panel"></button>
+        </div>
     </div>
 
     <!-- Barra de Navegación por Categorías (Modular) -->
     <nav class="drawer-nav-tabs">
+        <button type="button" class="drawer-tab-btn @(currentTab == "vectores" ? "active" : "")" @onclick='() => SetTab("vectores")'>
+            <i class="bi bi-vector-pen text-info"></i>
+            <span>Registro SIG / Vectores</span>
+        </button>
         <button type="button" class="drawer-tab-btn @(currentTab == "operadores" ? "active" : "")" @onclick='() => SetTab("operadores")'>
             <i class="bi bi-people-fill text-secondary"></i>
             <span>Cuadrilla (Roles)</span>
         </button>
         <button type="button" class="drawer-tab-btn @(currentTab == "cortes" ? "active" : "")" @onclick='() => SetTab("cortes")'>
             <i class="bi bi-slash-circle text-danger"></i>
-            <span>Cortes (Cortadores)</span>
+            <span>Cortes</span>
         </button>
         <button type="button" class="drawer-tab-btn @(currentTab == "reconexiones" ? "active" : "")" @onclick='() => SetTab("reconexiones")'>
             <i class="bi bi-droplet-fill text-primary"></i>
-            <span>Reconexiones (Reconectores)</span>
+            <span>Reconexiones</span>
         </button>
         <button type="button" class="drawer-tab-btn @(currentTab == "tracking" ? "active" : "")" @onclick='() => SetTab("tracking")'>
             <i class="bi bi-broadcast"></i>
@@ -45,11 +65,24 @@
 
     <!-- Cuerpo del Panel: Renderizado de la Vista Individual Modular -->
     <div class="drawer-body">
-        @if (currentTab == "operadores")
+        @if (currentTab == "vectores")
         {
-            <OperadoresListView OnAsignarCorte="IrACortesParaOperario"
+            <VectorStudioPanelView @ref="vectorStudioView"
+                                   SelectedLayer="@SelectedLayer"
+                                   SelectedFeatureId="@SelectedFeatureId"
+                                   SelectedProperties="@SelectedProperties"
+                                   OnStartMapTool="HandleStartMapTool"
+                                   OnStartConfiguredDrawing="HandleStartConfiguredDrawing"
+                                   OnRequestPickCoordinates="HandlePickCoordsForSuministro"
+                                   OnDataChanged="OnVectorDataChanged" />
+        }
+        else if (currentTab == "operadores")
+        {
+            <OperadoresListView @ref="operadoresView"
+                                OnAsignarCorte="IrACortesParaOperario"
                                 OnAsignarReconexion="IrAReconexionParaOperario"
-                                OnVerHistorial="IrAMonitoreoParaOperario" />
+                                OnVerHistorial="IrAMonitoreoParaOperario"
+                                OnRequestPickGpsForOperator="HandlePickCoordsForOperator" />
         }
         else if (currentTab == "cortes")
         {
@@ -75,15 +108,81 @@
 @code {
     [Parameter] public bool IsOpen { get; set; }
     [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+    [Parameter] public string SelectedLayer { get; set; } = "";
+    [Parameter] public int SelectedFeatureId { get; set; }
+    [Parameter] public Dictionary<string, object?>? SelectedProperties { get; set; }
+
+    [Parameter] public EventCallback<string> OnActivateEditorMode { get; set; }
+    [Parameter] public EventCallback<(Dictionary<string, string?> Defaults, string Mode)> OnActivateConfiguredDrawing { get; set; }
+    [Parameter] public EventCallback<string> OnRequestMapCoordinatePick { get; set; }
+    [Parameter] public EventCallback OnVectorDataChanged { get; set; }
 
     private string currentTab = "operadores";
     private string selectedOperarioId = "";
+    private bool isPeekingMap = false;
+    private string? peekHint;
+
+    private VectorStudioPanelView? vectorStudioView;
+    private OperadoresListView? operadoresView;
 
     public void OpenInTab(string tab)
     {
         currentTab = tab;
+        isPeekingMap = false;
+        peekHint = null;
         IsOpen = true;
         IsOpenChanged.InvokeAsync(true);
+        StateHasChanged();
+    }
+
+    public async Task OpenVectorInspectorAsync()
+    {
+        currentTab = "vectores";
+        isPeekingMap = false;
+        peekHint = null;
+        IsOpen = true;
+        await IsOpenChanged.InvokeAsync(true);
+        StateHasChanged();
+        await Task.Yield();
+        vectorStudioView?.AbrirInspectorSeleccionado();
+    }
+
+    public async Task OpenManzanaSubdivisionAsync(int idManzana)
+    {
+        currentTab = "vectores";
+        isPeekingMap = false;
+        peekHint = null;
+        IsOpen = true;
+        await IsOpenChanged.InvokeAsync(true);
+        StateHasChanged();
+        await Task.Yield();
+        vectorStudioView?.AbrirSubdivisionManzana(idManzana);
+    }
+
+    public async Task DeliverPickedCoordinatesAsync(string target, double lat, double lng)
+    {
+        isPeekingMap = false;
+        peekHint = null;
+        IsOpen = true;
+        await IsOpenChanged.InvokeAsync(true);
+
+        if (target == "operador")
+        {
+            currentTab = "operadores";
+            StateHasChanged();
+            await Task.Yield();
+            operadoresView?.SetPickedGps(lat, lng);
+        }
+        else
+        {
+            currentTab = "vectores";
+            StateHasChanged();
+            await Task.Yield();
+            if (vectorStudioView != null)
+            {
+                await vectorStudioView.SetPickedCoordinatesAsync(lat, lng);
+            }
+        }
     }
 
     private void SetTab(string tab)
@@ -91,8 +190,46 @@
         currentTab = tab;
     }
 
+    private void PeekMap(string? hint = null)
+    {
+        peekHint = hint;
+        isPeekingMap = true;
+    }
+
+    private void RestoreFromPeek()
+    {
+        isPeekingMap = false;
+        peekHint = null;
+    }
+
+    private async Task HandleStartMapTool(string mode)
+    {
+        PeekMap("Modo edición activo en el mapa · Pulsa 'Volver al Panel' al terminar");
+        await OnActivateEditorMode.InvokeAsync(mode);
+    }
+
+    private async Task HandleStartConfiguredDrawing((Dictionary<string, string?> Defaults, string Mode) cfg)
+    {
+        PeekMap("Traza los puntos sobre el mapa (doble clic o 'Terminar' para guardar)");
+        await OnActivateConfiguredDrawing.InvokeAsync(cfg);
+    }
+
+    private async Task HandlePickCoordsForSuministro()
+    {
+        PeekMap("Haz clic en el mapa para ubicar el nuevo suministro");
+        await OnRequestMapCoordinatePick.InvokeAsync("suministro");
+    }
+
+    private async Task HandlePickCoordsForOperator()
+    {
+        PeekMap("Haz clic en el mapa para fijar la posición GPS inicial del operador");
+        await OnRequestMapCoordinatePick.InvokeAsync("operador");
+    }
+
     private async Task CloseDrawer()
     {
+        isPeekingMap = false;
+        peekHint = null;
         IsOpen = false;
         await IsOpenChanged.InvokeAsync(false);
     }
