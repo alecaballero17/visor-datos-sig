@@ -59,19 +59,21 @@ namespace Arquis.Backend.Data.Seeders
                                  ?? await context.Roles.FirstAsync(x => x.NombreRol == "Reconexion");
 
             // Asegurar que Juan y Carlos sean Reconectores, y Pedro sea Cortador
-            // Si Juan tenía asignado rol Lecturador anteriormente, actualizarlo a Reconector
+            // Conservar el rol esperado y eliminar solamente las asignaciones anteriores.
+            // AnyAsync consulta la base antes de SaveChanges: no debe encontrar un rol
+            // esperado que esté pendiente de eliminación en el contexto.
             var oldJuanRoles = await context.UsuariosRoles
-                .Where(x => x.IdUsuario == juanUser.IdUsuario)
+                .Where(x => x.IdUsuario == juanUser.IdUsuario && x.IdRol != reconectorRole.IdRol)
                 .ToListAsync();
             context.UsuariosRoles.RemoveRange(oldJuanRoles);
 
             var oldPedroRoles = await context.UsuariosRoles
-                .Where(x => x.IdUsuario == pedroUser.IdUsuario)
+                .Where(x => x.IdUsuario == pedroUser.IdUsuario && x.IdRol != cortadorRole.IdRol)
                 .ToListAsync();
             context.UsuariosRoles.RemoveRange(oldPedroRoles);
 
             var oldCarlosRoles = await context.UsuariosRoles
-                .Where(x => x.IdUsuario == carlosUser.IdUsuario)
+                .Where(x => x.IdUsuario == carlosUser.IdUsuario && x.IdRol != reconectorRole.IdRol)
                 .ToListAsync();
             context.UsuariosRoles.RemoveRange(oldCarlosRoles);
 
